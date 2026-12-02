@@ -1,0 +1,491 @@
+import { useCallback, useEffect, useState } from 'react';
+import { CloudOff, MapPin, Play, RefreshCw, Square, Wifi } from 'lucide-react';
+import SurveyorCharacter from '../../components/characters/SurveyorCharacter';
+import SurveyFormRenderer from '../../components/SurveyFormRenderer';
+import { useOfflineSync } from '../../hooks/useOfflineSync';
+import { useSessionGpsTracker } from '../../hooks/useSessionGpsTracker';
+import api from '../../services/api';
+import {
+  cacheSurveyDefinition,
+  getCachedSurvey,
+  queueOfflineResponse,
+} from '../../services/offlineDb';
+
+function getCurrentPositionOptional() {
+  return new Promise((resolve) => {
+    if (!navigator.geolocation) {
+      resolve(null);
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) =>
+        resolve({
+          latitude: pos.coords.latitude,
+          longitude: pos.coords.longitude,
+          accuracy_meters: pos.coords.accuracy,
+        }),
+      () => resolve(null),
+      { enableHighAccuracy: true, timeout: 6000 }
+    );
+  });
+}
+
+function getCurrentPositionRequired(lastKnownCoords = null) {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) return reject(new Error('This browser does not support GPS location.'));
+    navigator.geolocation.getCurrentPosition(
+      (pos) => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude, accuracy_meters: pos.coords.accuracy }),
+      (err) => {
+        if (lastKnownCoords?.recorded_at && Date.now() - lastKnownCoords.recorded_at <= 120000) {
+          resolve(lastKnownCoords);
+          return;
+        }
+        reject(new Error(err.code === 1
+          ? 'Location permission is blocked. Allow Location for this site in the browser address bar, then retry.'
+          : 'GPS did not return a fresh fix and no recent live GPS fix is available. Check device location services, then retry.'));
+      },
+      { enableHighAccuracy: true, timeout: 25000, maximumAge: 60000 }
+    );
+  });
+}
+
+function isQuestionComplete(question, answer = {}) {
+  if (answer.is_skipped) return true;
+  if (question.question_type === 'yes_no') return answer.answer_boolean != null;
+  if (question.question_type === 'rating' || question.question_type === 'number') return answer.answer_number != null;
+  if (question.question_type === 'checkboxes') return Boolean(answer.answer_json?.selected?.length);
+  return Boolean(answer.answer_text?.trim() || answer.answer_json?.url);
+}
+
+export default function FieldWorkspacePage() {
+  const [assignments, setAssignments] = useState([]);
+  const [activeSession, setActiveSession] = useState(null);
+  const [selectedAssignment, setSelectedAssignment] = useState(null);
+  const [activeSurvey, setActiveSurvey] = useState(null);
+  const [answers, setAnswers] = useState({});
+  const [isAnonymous, setIsAnonymous] = useState(true);
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [lastRefreshedAt, setLastRefreshedAt] = useState(null);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+
+  const loadWorkspace = useCallback(async ({ quiet = false, cacheSurveyDefinitions = true } = {}) => {
+    if (!quiet) setLoading(true);
+    try {
+      if (navigator.onLine) {
+        const [assignRes, sessionRes] = await Promise.all([
+          api.get('/assignments'),
+          api.get('/field-sessions/active'),
+        ]);
+        setAssignments(assignRes.data);
+        setActiveSession(sessionRes.data);
+
+        if (cacheSurveyDefinitions) {
+          // Cache assigned survey definitions in IndexedDB for offline use
+          const uniqueSurveyIds = [...new Set(assignRes.data.map((a) => a.survey_id))];
+          await Promise.all(
+            uniqueSurveyIds.map(async (sid) => {
+              try {
+                const { data } = await api.get(`/surveys/${sid}`);
+                await cacheSurveyDefinition(data);
+              } catch {
+                // Ignore individual cache errors
+              }
+            })
+          );
+        }
+      }
+      if (navigator.onLine) setLastRefreshedAt(new Date());
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Could not refresh online workspace.');
+    } finally {
+      if (!quiet) setLoading(false);
+    }
+  }, []);
+
+  const { isOnline, pendingItems, syncing, lastSyncMessage, refreshQueue, syncNow } =
+    useOfflineSync(loadWorkspace);
+  const { trackingState, lastCoords, retryTracking } = useSessionGpsTracker(activeSession);
+
+  useEffect(() => {
+    loadWorkspace();
+  }, [loadWorkspace]);
+
+  useEffect(() => {
+    if (!isOnline || selectedAssignment || submitting) return undefined;
+
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible' && navigator.onLine) {
+        loadWorkspace({ quiet: true, cacheSurveyDefinitions: false });
+      }
+    };
+    const timer = window.setInterval(refreshWhenVisible, 15000);
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+    window.addEventListener('online', refreshWhenVisible);
+
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
+      window.removeEventListener('online', refreshWhenVisible);
+    };
+  }, [isOnline, loadWorkspace, selectedAssignment, submitting]);
+
+  const handleStartSession = async (assignment) => {
+    setError('');
+    setMessage('');
+    try {
+      const coords = await getCurrentPositionRequired(lastCoords);
+      const { data } = await api.post('/field-sessions/start', {
+        assignment_id: assignment.id,
+        latitude: coords.latitude,
+        longitude: coords.longitude,
+      });
+      setActiveSession(data);
+      setMessage('Assignment started. GPS captured; opening its questions.');
+      await openAssignmentForm(assignment);
+      await loadWorkspace();
+    } catch (err) {
+      setError(err.response?.data?.detail || err.message || 'Failed to start assignment.');
+    }
+  };
+
+  const handleEndSession = async () => {
+    if (!activeSession) return;
+    setError('');
+    setMessage('');
+    const coords = await getCurrentPositionOptional();
+    try {
+      await api.post(`/field-sessions/${activeSession.id}/end`, {
+        latitude: coords?.latitude ?? null,
+        longitude: coords?.longitude ?? null,
+      });
+      setActiveSession(null);
+      setMessage('Field session ended.');
+      await loadWorkspace();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to end field session.');
+    }
+  };
+
+  const openAssignmentForm = async (assignment) => {
+    setError('');
+    setMessage('');
+    setAnswers({});
+    setSelectedAssignment(assignment);
+    try {
+      if (isOnline) {
+        const { data } = await api.get(`/surveys/${assignment.survey_id}`);
+        await cacheSurveyDefinition(data);
+        setActiveSurvey(data);
+      } else {
+        const cached = await getCachedSurvey(assignment.survey_id);
+        if (!cached) {
+          setError('This survey is not cached for offline use yet.');
+          return;
+        }
+        setActiveSurvey(cached);
+      }
+    } catch (err) {
+      if (!err.response) {
+        const cached = await getCachedSurvey(assignment.survey_id);
+        if (cached) {
+          setActiveSurvey(cached);
+          return;
+        }
+        setError('This survey is not cached for offline use. Reconnect and try again.');
+      } else {
+        setError(err.response.data?.detail || 'Failed to load survey form.');
+      }
+      setSelectedAssignment(null);
+    }
+  };
+
+  const handleSubmitResponse = async (e) => {
+    e.preventDefault();
+    if (!activeSurvey || !selectedAssignment) return;
+    setError('');
+    setMessage('');
+    setSubmitting(true);
+
+    let coords;
+    try { coords = await getCurrentPositionRequired(lastCoords); } catch (err) {
+      setError(err.message);
+      setSubmitting(false);
+      return;
+    }
+    const payload = {
+      survey_id: selectedAssignment.survey_id,
+      assignment_id: selectedAssignment.id,
+      field_session_id: activeSession?.id || null,
+      is_anonymous: isAnonymous,
+      client_submission_id: crypto.randomUUID(),
+      latitude: coords.latitude,
+      longitude: coords.longitude,
+      accuracy_meters: coords.accuracy_meters,
+      submitted_at: new Date().toISOString(),
+      answers: Object.values(answers),
+    };
+
+    try {
+      if (isOnline) {
+        await api.post('/responses', payload);
+        setMessage('Response submitted to PostgreSQL.');
+        setSelectedAssignment(null);
+        setActiveSurvey(null);
+        await loadWorkspace();
+      } else {
+        await queueOfflineResponse(payload, { surveyTitle: activeSurvey.title });
+        await refreshQueue();
+        setMessage('Offline mode: response saved to IndexedDB queue for automatic sync.');
+        setSelectedAssignment(null);
+        setActiveSurvey(null);
+      }
+    } catch (err) {
+      if (!err.response) {
+        await queueOfflineResponse(payload, { surveyTitle: activeSurvey.title });
+        await refreshQueue();
+        setMessage('Network unavailable: response queued in IndexedDB.');
+        setSelectedAssignment(null);
+        setActiveSurvey(null);
+      } else {
+        setError(err.response?.data?.detail || 'Failed to submit response.');
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const currentVersion =
+    activeSurvey?.versions?.find((v) => v.version_number === activeSurvey.current_version_number) ||
+    activeSurvey?.versions?.[0];
+  const surveyQuestions = currentVersion?.questions || [];
+  const completedQuestions = surveyQuestions.filter((question) => isQuestionComplete(question, answers[question.id])).length;
+  const allQuestionsComplete = surveyQuestions.length > 0 && completedQuestions === surveyQuestions.length;
+
+  return (
+    <div>
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Field Survey Workspace</h1>
+          <p className="page-subtitle">Manage field sessions, collect responses, and sync offline submissions</p>
+        </div>
+
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+          {activeSession && (
+            <span className={`badge ${trackingState === 'tracking' ? 'badge-success' : 'badge-warning'}`}>
+              GPS: {trackingState === 'tracking' && lastCoords
+                ? `${lastCoords.latitude.toFixed(4)}, ${lastCoords.longitude.toFixed(4)}`
+                : trackingState.replaceAll('_', ' ')}
+            </span>
+          )}
+          <span className={`badge ${isOnline ? 'badge-success' : 'badge-warning'}`}>
+            {isOnline ? <Wifi size={13} style={{ marginRight: 5 }} /> : <CloudOff size={13} style={{ marginRight: 5 }} />}
+            {isOnline ? 'Online' : 'Offline Mode'}
+          </span>
+
+          {isOnline && !selectedAssignment && !submitting && (
+            <span className="badge badge-info" title={lastRefreshedAt ? `Last refreshed ${lastRefreshedAt.toLocaleTimeString()}` : 'Refreshing workspace data every 15 seconds'}>
+              <RefreshCw size={13} style={{ marginRight: 5 }} />
+              {lastRefreshedAt ? `Auto-refresh · ${lastRefreshedAt.toLocaleTimeString()}` : 'Auto-refresh · 15 sec'}
+            </span>
+          )}
+
+          {pendingItems.length > 0 && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={syncNow}
+              disabled={!isOnline || syncing}
+            >
+              <RefreshCw size={14} />
+              {syncing ? 'Syncing...' : `Sync ${pendingItems.length} Pending`}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {error && <div className="alert alert-error">{error}</div>}
+      {trackingState === 'permission_denied' && activeSession && (
+        <div className="alert alert-info" role="status" style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}>
+          <span>
+            Chrome is blocking location for this site. Click the site icon beside the address bar, open Site settings, set Location to Allow, then retry GPS. You can still collect survey responses while GPS is off.
+          </span>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={retryTracking}>
+            <RefreshCw size={14} /> Retry GPS
+          </button>
+        </div>
+      )}
+      {trackingState === 'location_unavailable' && activeSession && (
+        <div className="alert alert-info" role="status">
+          Your device could not determine a location. Check device location services and retry GPS.
+          <button type="button" className="btn btn-secondary btn-sm" onClick={retryTracking} style={{ marginLeft: 10 }}>
+            <RefreshCw size={14} /> Retry GPS
+          </button>
+        </div>
+      )}
+      {trackingState === 'location_timeout' && activeSession && (
+        <div className="alert alert-info" role="status">
+          GPS took too long to respond. Move to an area with a clearer signal and retry.
+          <button type="button" className="btn btn-secondary btn-sm" onClick={retryTracking} style={{ marginLeft: 10 }}>
+            <RefreshCw size={14} /> Retry GPS
+          </button>
+        </div>
+      )}
+      {trackingState === 'unsupported' && activeSession && (
+        <div className="alert alert-info" role="status">
+          This browser or connection does not support location. Use Chrome on localhost or a secure HTTPS site to capture GPS for this assignment.
+        </div>
+      )}
+      {message && <div className="alert alert-success">{message}</div>}
+      {lastSyncMessage && <div className="alert alert-info">{lastSyncMessage}</div>}
+
+      {/* Field Session Bar */}
+      <div className="card" style={{ marginBottom: 20, display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+          <SurveyorCharacter pose={activeSession ? 'walk' : 'wave'} size={62} />
+          <div>
+            <div style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8 }}>
+              <MapPin size={16} color="var(--primary)" />
+              {activeSession ? 'Active Field Session' : 'No Active Field Session'}
+            </div>
+            <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 2 }}>
+              {activeSession
+                ? `Started at ${new Date(activeSession.started_at).toLocaleTimeString()} · ${activeSession.assignment_title || 'Assigned survey'}`
+                : 'Choose an assigned survey to start its field session and open its questions.'}
+            </div>
+          </div>
+        </div>
+
+        {activeSession ? (
+          <button type="button" className="btn btn-danger" onClick={handleEndSession} disabled={!isOnline}>
+            <Square size={15} /> End Field Session
+          </button>
+        ) : (
+          <span style={{ color: 'var(--text-muted)', fontSize: 13 }}>Start a survey from its assignment card below.</span>
+        )}
+      </div>
+
+      {/* Offline Queue Status */}
+      {pendingItems.length > 0 && (
+        <div className="card" style={{ marginBottom: 20 }}>
+          <h2 className="card-title">Offline Sync Queue ({pendingItems.length})</h2>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Survey</th>
+                  <th>Queued At</th>
+                  <th>Status</th>
+                  <th>Error</th>
+                </tr>
+              </thead>
+              <tbody>
+                {pendingItems.map((item) => (
+                  <tr key={item.client_submission_id}>
+                    <td style={{ fontWeight: 500 }}>{item.surveyTitle}</td>
+                    <td style={{ fontSize: 13 }}>{new Date(item.createdAt).toLocaleString()}</td>
+                    <td>
+                      <span className={`badge ${item.status === 'error' ? 'badge-danger' : 'badge-warning'}`}>
+                        {item.status}
+                      </span>
+                    </td>
+                    <td style={{ fontSize: 13, color: 'var(--danger)' }}>{item.errorMessage || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Active Survey Form or Assigned Surveys */}
+      {selectedAssignment && activeSurvey ? (
+        <div className="card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+            <div>
+              <h2 style={{ margin: 0, fontSize: 18 }}>{activeSurvey.title}</h2>
+              <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--text-muted)' }}>
+                {activeSurvey.description}
+              </p>
+            </div>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => {
+                setSelectedAssignment(null);
+                setActiveSurvey(null);
+              }}
+            >
+              Back to Assignments
+            </button>
+          </div>
+
+          <form onSubmit={handleSubmitResponse}>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, marginBottom: 16, fontSize: 14 }}>
+              <input
+                type="checkbox"
+                checked={isAnonymous}
+                onChange={(e) => setIsAnonymous(e.target.checked)}
+              />
+              Submit as anonymous respondent
+            </label>
+
+            <SurveyFormRenderer
+              questions={currentVersion?.questions || []}
+              answers={answers}
+              onChange={setAnswers}
+              isOnline={isOnline}
+            />
+
+            <div role="status" style={{ margin: '8px 0 14px', color: 'var(--text-muted)', fontSize: 13 }}>
+              Completed {completedQuestions} / {surveyQuestions.length} questions. Answer or skip each question to submit.
+            </div>
+            <button type="submit" className="btn btn-primary" disabled={submitting || !allQuestionsComplete}>
+              {submitting ? 'Submitting...' : isOnline ? 'Submit Field Response' : 'Save Offline to Queue'}
+            </button>
+          </form>
+        </div>
+      ) : (
+        <div className="card">
+          <h2 className="card-title">My Assigned Surveys</h2>
+          <p className="page-subtitle" style={{ marginTop: -8, marginBottom: 16 }}>
+            Start an assignment to open its questions. GPS must be enabled to start and submit a response.
+          </p>
+          {loading ? (
+            <div>Loading assigned surveys...</div>
+          ) : assignments.length === 0 ? (
+            <div className="empty-state">No surveys assigned to you yet.</div>
+          ) : (
+            <div className="stats-grid" style={{ marginBottom: 0 }}>
+              {assignments.map((a) => (
+                <div key={a.id} className="card" style={{ boxShadow: 'none' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
+                    <span className="badge badge-info">{a.priority}</span>
+                    <span className="badge badge-neutral">{a.status.replace('_', ' ')}</span>
+                  </div>
+                  <h3 style={{ margin: '0 0 6px', fontSize: 16 }}>{a.survey_title}</h3>
+                  <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 12 }}>
+                    Progress: {a.collected_responses} / {a.target_responses}
+                    {a.due_date ? ` • Due ${new Date(a.due_date).toLocaleDateString()}` : ''}
+                    {a.assigned_area ? <div style={{ marginTop: 8 }}><strong>Area:</strong> {a.assigned_area}</div> : null}
+                    {a.instructions ? <div style={{ marginTop: 5 }}><strong>Instructions:</strong> {a.instructions}</div> : null}
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    style={{ width: '100%' }}
+                    onClick={() => activeSession?.assignment_id === a.id ? openAssignmentForm(a) : handleStartSession(a)}
+                    disabled={Boolean(activeSession && activeSession.assignment_id !== a.id)}
+                  >
+                    {activeSession?.assignment_id === a.id ? 'Continue Assignment' : 'Start Assignment'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

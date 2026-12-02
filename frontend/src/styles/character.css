@@ -1,0 +1,634 @@
+/* =========================================================
+   CHARACTER-GUIDED INTERACTIVE EXPERIENCE (ARCTIC ICE)
+   ========================================================= */
+
+/* Character Micro-Animations */
+@keyframes efBlink {
+  0%, 92%, 100% { transform: scaleY(1); }
+  95% { transform: scaleY(0.1); }
+}
+
+@keyframes efWave {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(-14deg); }
+  50% { transform: rotate(10deg); }
+  75% { transform: rotate(-10deg); }
+}
+
+@keyframes efTap {
+  0%, 100% { transform: translate(0, 0); }
+  50% { transform: translate(-4px, -3px); }
+}
+
+@keyframes efGesture {
+  0%, 100% { transform: translateX(0); }
+  50% { transform: translateX(-6px); }
+}
+
+@keyframes efFloat {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-7px); }
+}
+
+@keyframes efPulseRing {
+  0% { transform: scale(0.9); opacity: 0.75; }
+  70% { transform: scale(1.75); opacity: 0; }
+  100% { transform: scale(1.75); opacity: 0; }
+}
+
+@keyframes efSlideInLeft {
+  from { opacity: 0; transform: translateX(-44px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes efSlideInRight {
+  from { opacity: 0; transform: translateX(44px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes efWalkBob {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-4px); }
+}
+
+@keyframes efLegLeft {
+  0%, 100% { transform: rotate(-10deg); }
+  50% { transform: rotate(10deg); }
+}
+
+@keyframes efLegRight {
+  0%, 100% { transform: rotate(10deg); }
+  50% { transform: rotate(-10deg); }
+}
+
+@keyframes efCaptionFade {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes efRouteDash {
+  to { stroke-dashoffset: -48; }
+}
+
+.surveyor-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: efBlink 4.6s ease-in-out infinite;
+}
+
+.arm-wave {
+  animation: efWave 1.6s ease-in-out infinite;
+}
+
+.arm-gesture {
+  animation: efGesture 1.8s ease-in-out infinite;
+}
+
+.hand-tap {
+  animation: efTap 1.4s ease-in-out infinite;
+}
+
+.respondent-gesture {
+  animation: efFloat 1.4s ease-in-out infinite;
+}
+
+.surveyor-walk-bob {
+  animation: efWalkBob 0.75s ease-in-out infinite;
+}
+
+.leg-left {
+  animation: efLegLeft 0.75s ease-in-out infinite;
+}
+
+.leg-right {
+  animation: efLegRight 0.75s ease-in-out infinite;
+}
+
+.caption-animate {
+  animation: efCaptionFade 0.28s ease-out;
+}
+
+.survey-route-line {
+  stroke-dasharray: 8 6;
+  animation: efRouteDash 2.8s linear infinite;
+}
+
+/* Homepage Hero & Sections */
+.landing-shell {
+  min-height: 100vh;
+  background: var(--bg-page);
+  color: var(--text-primary);
+}
+
+.landing-hero {
+  position: relative;
+  overflow: hidden;
+  background: radial-gradient(circle at 75% 32%, #438DB2 0%, #234E69 46%, #153A52 100%);
+  color: #FFFFFF;
+  padding-bottom: 56px;
+}
+
+.landing-hero::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(rgba(230, 243, 250, 0.12) 1px, transparent 1px);
+  background-size: 28px 28px;
+  pointer-events: none;
+}
+
+.landing-nav {
+  position: relative;
+  z-index: 10;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 18px 24px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.landing-nav-links {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.landing-nav-links a {
+  color: rgba(255, 255, 255, 0.86);
+  text-decoration: none;
+}
+
+.landing-nav-links a:hover {
+  color: #FFFFFF;
+}
+
+.hero-inner {
+  position: relative;
+  z-index: 10;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 20px 24px 0;
+  display: grid;
+  grid-template-columns: 1.05fr 1.15fr;
+  gap: 32px;
+  align-items: center;
+}
+
+.hero-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(230, 243, 250, 0.25);
+  color: var(--ef-soft-mint);
+  font-size: 12.5px;
+  font-weight: 600;
+  margin-bottom: 18px;
+}
+
+.hero-h1 {
+  margin: 0 0 14px;
+  font-size: clamp(30px, 4vw, 46px);
+  line-height: 1.14;
+  letter-spacing: -0.025em;
+  font-weight: 700;
+}
+
+.hero-h1 span {
+  color: var(--ef-fresh-green);
+}
+
+.hero-lead {
+  margin: 0 0 24px;
+  font-size: 16px;
+  color: rgba(230, 243, 250, 0.9);
+  max-width: 540px;
+}
+
+.hero-cta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 16px;
+}
+
+.hero-cta-primary {
+  background: linear-gradient(135deg, #91C9E6, #5EA9CF);
+  color: #153A52;
+  font-weight: 700;
+  padding: 12px 22px;
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(145, 201, 230, 0.35);
+}
+
+.hero-cta-primary:hover {
+  filter: brightness(1.06);
+  text-decoration: none;
+}
+
+.hero-cta-secondary {
+  background: rgba(255, 255, 255, 0.1);
+  color: #FFFFFF;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  padding: 12px 20px;
+  border-radius: 10px;
+  font-weight: 600;
+}
+
+.hero-cta-secondary:hover {
+  background: rgba(255, 255, 255, 0.18);
+  text-decoration: none;
+}
+
+/* Interactive Stage on Right */
+.character-stage {
+  position: relative;
+  min-height: 410px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(230, 243, 250, 0.2);
+  border-radius: 22px;
+  padding: 20px;
+  backdrop-filter: blur(8px);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.stage-actors {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 28px;
+}
+
+.floating-gps-card {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  background: rgba(255, 255, 255, 0.96);
+  color: #233C4E;
+  padding: 10px 14px;
+  border-radius: 12px;
+  box-shadow: var(--shadow-md);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+  animation: efFloat 4.5s ease-in-out infinite;
+  cursor: pointer;
+}
+
+.floating-map-card {
+  position: absolute;
+  top: 86px;
+  right: 16px;
+  width: 146px;
+  height: 92px;
+  background: #E6F3FA;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  border-radius: 12px;
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.gps-pin-pulse {
+  position: relative;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: #2F6F92;
+  border: 2px solid #FFFFFF;
+}
+
+.gps-pin-pulse::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: 999px;
+  background: #91C9E6;
+  animation: efPulseRing 2s ease-out infinite;
+}
+
+.floating-session-pill {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  background: rgba(21, 58, 82, 0.86);
+  border: 1px solid rgba(145, 201, 230, 0.45);
+  color: #FFFFFF;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.speech-caption-box {
+  background: rgba(255, 255, 255, 0.96);
+  color: #233C4E;
+  border-radius: 14px;
+  padding: 12px 16px;
+  border: 1px solid var(--ef-fresh-green);
+  box-shadow: var(--shadow-md);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+/* Feature Cards Row inside Hero */
+.hero-highlights {
+  position: relative;
+  z-index: 10;
+  max-width: 1280px;
+  margin: 34px auto 0;
+  padding: 0 24px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.highlight-glass {
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(230, 243, 250, 0.2);
+  border-radius: 14px;
+  padding: 16px;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  backdrop-filter: blur(6px);
+}
+
+.highlight-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: rgba(145, 201, 230, 0.22);
+  color: #E6F3FA;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+/* Landing Content Sections (Cohesive Arctic Ice Surfaces) */
+.landing-band-mint {
+  background: linear-gradient(180deg, #ECF5FA 0%, #F7FBFD 100%);
+  border-top: 1px solid #D2E5EF;
+  border-bottom: 1px solid #D2E5EF;
+}
+
+.landing-band-emerald {
+  background: radial-gradient(circle at 80% 20%, #2F6F92 0%, #153A52 75%);
+  color: #FFFFFF;
+}
+
+.landing-band-emerald .landing-section-title {
+  color: #FFFFFF;
+}
+
+.landing-band-emerald .landing-section-sub {
+  color: rgba(230, 243, 250, 0.85);
+}
+
+.landing-section {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 56px 24px;
+}
+
+.landing-section-title {
+  margin: 0 0 8px;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--ef-deep-emerald);
+}
+
+.landing-section-sub {
+  margin: 0 0 28px;
+  color: var(--text-secondary);
+  font-size: 15px;
+}
+
+.grid-2-fixed {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.grid-3-fixed {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.grid-4-fixed {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.emerald-glass-card {
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(230, 243, 250, 0.22);
+  border-radius: 14px;
+  padding: 22px;
+  backdrop-filter: blur(8px);
+  color: #FFFFFF;
+  transition: transform 0.18s ease, border-color 0.18s ease, background-color 0.18s ease;
+}
+
+.emerald-glass-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--ef-fresh-green);
+  background: rgba(255, 255, 255, 0.13);
+}
+
+.mint-card {
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid #CFE3D6;
+  border-radius: 14px;
+  padding: 22px;
+  box-shadow: 0 4px 16px rgba(21, 58, 82, 0.05);
+  transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.mint-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--ef-forest-green);
+  box-shadow: 0 8px 24px rgba(21, 58, 82, 0.1);
+}
+
+.preview-mockup-panel {
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(230, 243, 250, 0.25);
+  border-radius: 14px;
+  padding: 16px;
+  min-width: 280px;
+  backdrop-filter: blur(8px);
+}
+
+.preview-kpi-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.preview-kpi-box {
+  background: rgba(21, 58, 82, 0.65);
+  border: 1px solid rgba(145, 201, 230, 0.35);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+/* Sliding Auth Scene (Login & Get Started) */
+.auth-scene-page {
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  background: var(--bg-page);
+  overflow: hidden;
+}
+
+.auth-scene-stage {
+  background: radial-gradient(circle at 35% 30%, #2F6F92 0%, #153A52 82%);
+  color: #FFFFFF;
+  padding: 28px 36px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  position: relative;
+  animation: efSlideInLeft 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.auth-scene-form-col {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  padding: 32px 24px;
+  animation: efSlideInRight 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.auth-bubble-light {
+  background: rgba(255, 255, 255, 0.96);
+  color: #233C4E;
+  border-radius: 16px;
+  padding: 16px 20px;
+  border: 2px solid var(--ef-fresh-green);
+  box-shadow: var(--shadow-lg);
+  max-width: 440px;
+  margin: 0 auto;
+}
+
+@media (max-width: 980px) {
+  .hero-inner,
+  .auth-scene-page,
+  .grid-2-fixed,
+  .grid-3-fixed {
+    grid-template-columns: 1fr;
+  }
+
+  .grid-4-fixed,
+  .hero-highlights {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .landing-nav-links {
+    display: none;
+  }
+
+  .floating-map-card {
+    display: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .grid-4-fixed,
+  .hero-highlights {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .surveyor-eyes,
+  .arm-wave,
+  .arm-gesture,
+  .hand-tap,
+  .respondent-gesture,
+  .surveyor-walk-bob,
+  .leg-left,
+  .leg-right,
+  .caption-animate,
+  .survey-route-line,
+  .floating-gps-card,
+  .gps-pin-pulse::after,
+  .auth-scene-stage,
+  .auth-scene-form-col,
+  .hero-banner {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* Frosted glass treatment for the public landing and character scenes */
+.landing-nav {
+  margin-top: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 18px;
+  background: rgba(16, 43, 60, 0.34);
+  box-shadow: 0 12px 34px rgba(3, 34, 26, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.15);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+.hero-badge,
+.floating-session-pill {
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.mint-card,
+.floating-gps-card,
+.speech-caption-box,
+.auth-bubble-light {
+  background: rgba(255, 255, 255, 0.72);
+  border-color: rgba(255, 255, 255, 0.82);
+  box-shadow: 0 14px 36px rgba(21, 58, 82, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.76);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+.mint-card:hover {
+  background: rgba(255, 255, 255, 0.84);
+  transform: translateY(-3px);
+}
+
+.landing-band-mint {
+  background:
+    radial-gradient(ellipse at 8% 12%, rgba(145, 201, 230, 0.18), transparent 34%),
+    linear-gradient(180deg, rgba(234, 246, 238, 0.88), rgba(243, 250, 245, 0.76));
+}
+
+.highlight-glass,
+.emerald-glass-card,
+.preview-mockup-panel {
+  border-color: rgba(230, 243, 250, 0.28);
+  box-shadow: 0 14px 36px rgba(9, 32, 47, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
