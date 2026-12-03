@@ -169,7 +169,14 @@ class SurveyResponse(Base):
     answers: Mapped[List["ResponseAnswer"]] = relationship(
         "ResponseAnswer", back_populates="response", cascade="all, delete-orphan"
     )
+    survey_version = relationship("SurveyVersion", foreign_keys=[survey_version_id])
     submitter = relationship("User", foreign_keys=[submitted_by_user_id])
+    assignment: Mapped[Optional["SurveyAssignment"]] = relationship(
+        "SurveyAssignment", foreign_keys=[assignment_id]
+    )
+    field_visit: Mapped[Optional["FieldVisit"]] = relationship(
+        "FieldVisit", foreign_keys=[field_visit_id]
+    )
 
 
 class ResponseAnswer(Base):

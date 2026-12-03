@@ -48,6 +48,20 @@ def save_survey_response(
             detail="Survey is not currently accepting responses",
         )
 
+    assignment = None
+    if payload.assignment_id:
+        assignment = db.query(SurveyAssignment).filter(SurveyAssignment.id == payload.assignment_id).first()
+        if not assignment or assignment.survey_id != survey.id:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Assignment does not belong to this survey",
+            )
+        if submitted_by_user_id and assignment.surveyor_id != submitted_by_user_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This assignment belongs to another surveyor",
+            )
+
     if payload.client_submission_id:
         existing = (
             db.query(SurveyResponse)
@@ -117,9 +131,7 @@ def save_survey_response(
             )
         )
 
-    if payload.assignment_id:
-        assignment = db.query(SurveyAssignment).filter(SurveyAssignment.id == payload.assignment_id).first()
-        if assignment and assignment.status == AssignmentStatus.PENDING:
-            assignment.status = AssignmentStatus.IN_PROGRESS
+    if assignment and assignment.status == AssignmentStatus.PENDING:
+        assignment.status = AssignmentStatus.IN_PROGRESS
 
     return response

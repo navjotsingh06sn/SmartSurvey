@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Copy, Eye, Pencil, Plus, Trash2 } from 'lucide-react';
+import { ClipboardList, Copy, Eye, FileSpreadsheet, Pencil, Plus, Trash2 } from 'lucide-react';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import { useAuth } from '../../contexts/AuthContext';
 import api from '../../services/api';
@@ -16,6 +16,7 @@ export default function SurveysPage() {
   const isAdmin = user?.role === 'admin';
 
   const [surveys, setSurveys] = useState([]);
+  const [responseCounts, setResponseCounts] = useState({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
@@ -34,20 +35,37 @@ export default function SurveysPage() {
     setLoading(true);
     setError('');
     try {
-      const { data } = await api.get('/surveys', {
-        params: search ? { search } : {},
-      });
-      setSurveys(data);
+      const [surveyResult, countResult] = await Promise.all([
+        api.get('/surveys', { params: search ? { search } : {} }),
+        isAdmin ? api.get('/responses/summary') : Promise.resolve({ data: [] }),
+      ]);
+      setSurveys(surveyResult.data);
+      setResponseCounts(Object.fromEntries(countResult.data.map((item) => [item.survey_id, item.response_count])));
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to load surveys.');
     } finally {
       setLoading(false);
     }
-  }, [search]);
+  }, [isAdmin, search]);
 
   useEffect(() => {
     fetchSurveys();
   }, [fetchSurveys]);
+
+  useEffect(() => {
+    if (!isAdmin) return undefined;
+    let active = true;
+    const refreshCounts = async () => {
+      try {
+        const { data } = await api.get('/responses/summary');
+        if (active) setResponseCounts(Object.fromEntries(data.map((item) => [item.survey_id, item.response_count])));
+      } catch { /* Keep the last counts visible if a quiet refresh is temporarily unavailable. */ }
+    };
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') refreshCounts();
+    }, 15000);
+    return () => { active = false; window.clearInterval(interval); };
+  }, [isAdmin]);
 
   const handleCreate = async (e) => {
     e.preventDefault();
@@ -110,10 +128,15 @@ export default function SurveysPage() {
           <p className="page-subtitle">Manage and inspect surveys stored in PostgreSQL</p>
         </div>
         {isAdmin && (
-          <button type="button" className="btn btn-primary" onClick={() => setShowCreate(true)}>
-            <Plus size={16} />
-            New Survey
-          </button>
+          <div className="response-workbook-actions">
+            <Link to="/responses/workbook" className="btn btn-secondary" style={{ textDecoration: 'none' }}>
+              <FileSpreadsheet size={16} /> Response Workbook
+            </Link>
+            <button type="button" className="btn btn-primary" onClick={() => setShowCreate(true)}>
+              <Plus size={16} />
+              New Survey
+            </button>
+          </div>
         )}
       </div>
 
@@ -142,6 +165,7 @@ export default function SurveysPage() {
               <thead>
                 <tr>
                   <th>Title</th>
+                  {isAdmin && <th>Responses</th>}
                   <th>Status</th>
                   <th>Version</th>
                   <th>Updated</th>
@@ -152,11 +176,16 @@ export default function SurveysPage() {
                 {surveys.map((s) => (
                   <tr key={s.id}>
                     <td>
-                      <div style={{ fontWeight: 600 }}>{s.title}</div>
+                      {isAdmin ? (
+                        <Link to={`/responses?survey_id=${s.id}`} style={{ fontWeight: 600, color: 'var(--text-primary)', textDecoration: 'none' }}>
+                          {s.title}
+                        </Link>
+                      ) : <div style={{ fontWeight: 600 }}>{s.title}</div>}
                       {s.description && (
                         <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>{s.description}</div>
                       )}
                     </td>
+                    {isAdmin && <td><strong>{responseCounts[s.id] ?? 0}</strong> response{responseCounts[s.id] === 1 ? '' : 's'}</td>}
                     <td>
                       <span className={`badge ${STATUS_BADGE[s.status] || 'badge-neutral'}`}>
                         {s.status}
@@ -178,6 +207,11 @@ export default function SurveysPage() {
                         {isAdmin && (
                           <Link to={`/surveys/${s.id}/builder`} className="btn btn-secondary btn-sm" style={{ textDecoration: 'none' }}>
                             <Pencil size={14} /> Builder
+                          </Link>
+                        )}
+                        {isAdmin && (
+                          <Link to={`/responses?survey_id=${s.id}`} className="btn btn-secondary btn-sm" style={{ textDecoration: 'none' }}>
+                            <ClipboardList size={14} /> Responses
                           </Link>
                         )}
                         {s.status === 'published' && (

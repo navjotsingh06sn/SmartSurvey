@@ -23,6 +23,7 @@ import TeamsPage from './pages/teams/TeamsPage';
 import LiveMapPage from './pages/tracking/LiveMapPage';
 import UsersManagementPage from './pages/users/UsersManagementPage';
 import ResponsesPage from './pages/responses/ResponsesPage';
+import ResponseWorkbookPage from './pages/responses/ResponseWorkbookPage';
 
 export default function App() {
   return (
@@ -49,6 +50,7 @@ export default function App() {
                 <Route path="dashboard" element={<DashboardPage />} />
                 <Route path="surveys" element={<SurveysPage />} />
                 <Route path="responses" element={<ProtectedRoute allowedRoles={['admin']}><ResponsesPage /></ProtectedRoute>} />
+                <Route path="responses/workbook" element={<ProtectedRoute allowedRoles={['admin']}><ResponseWorkbookPage /></ProtectedRoute>} />
                 <Route
                   path="surveys/:surveyId/builder"
                   element={

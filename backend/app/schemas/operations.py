@@ -51,6 +51,8 @@ class AssignmentRead(BaseModel):
     surveyor_name: Optional[str] = None
     surveyor_email: Optional[str] = None
     collected_responses: int = 0
+    remaining_responses: int = 0
+    target_reached: bool = False
 
 
 class FieldSessionStart(BaseModel):
@@ -133,6 +135,8 @@ class ResponseRead(BaseModel):
     client_submission_id: Optional[str] = None
     latitude: Optional[float] = None
     longitude: Optional[float] = None
+    location_label: Optional[str] = None
+    assignment_area: Optional[str] = None
     submitted_at: datetime
     synced_at: Optional[datetime] = None
     surveyor_name: Optional[str] = None

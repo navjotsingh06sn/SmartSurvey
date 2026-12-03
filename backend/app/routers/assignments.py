@@ -45,6 +45,8 @@ def _to_assignment_read(db: Session, a: SurveyAssignment) -> AssignmentRead:
         surveyor_name=a.surveyor.profile.full_name if a.surveyor and a.surveyor.profile else None,
         surveyor_email=a.surveyor.email if a.surveyor else None,
         collected_responses=collected,
+        remaining_responses=max(a.target_responses - collected, 0),
+        target_reached=collected >= a.target_responses,
     )
 
 

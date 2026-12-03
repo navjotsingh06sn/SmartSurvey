@@ -63,6 +63,7 @@ export default function FieldWorkspacePage() {
   const [selectedAssignment, setSelectedAssignment] = useState(null);
   const [activeSurvey, setActiveSurvey] = useState(null);
   const [answers, setAnswers] = useState({});
+  const [locationLabel, setLocationLabel] = useState('');
   const [isAnonymous, setIsAnonymous] = useState(true);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -172,6 +173,7 @@ export default function FieldWorkspacePage() {
     setError('');
     setMessage('');
     setAnswers({});
+    setLocationLabel('');
     setSelectedAssignment(assignment);
     try {
       if (isOnline) {
@@ -223,6 +225,7 @@ export default function FieldWorkspacePage() {
       latitude: coords.latitude,
       longitude: coords.longitude,
       accuracy_meters: coords.accuracy_meters,
+      location_label: locationLabel.trim() || selectedAssignment.assigned_area || null,
       submitted_at: new Date().toISOString(),
       answers: Object.values(answers),
     };
@@ -422,6 +425,19 @@ export default function FieldWorkspacePage() {
           </div>
 
           <form onSubmit={handleSubmitResponse}>
+            <div className="form-group">
+              <label className="form-label" htmlFor="response-location-name">Location name</label>
+              <input
+                id="response-location-name"
+                className="form-control"
+                value={locationLabel}
+                onChange={(e) => setLocationLabel(e.target.value)}
+                maxLength={255}
+                placeholder={selectedAssignment.assigned_area || 'e.g. village, ward, site'}
+                autoComplete="off"
+              />
+              <span className="settings-field-hint">Optional. If left blank, the assigned area is used.</span>
+            </div>
             <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, marginBottom: 16, fontSize: 14 }}>
               <input
                 type="checkbox"
@@ -466,7 +482,22 @@ export default function FieldWorkspacePage() {
                   </div>
                   <h3 style={{ margin: '0 0 6px', fontSize: 16 }}>{a.survey_title}</h3>
                   <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 12 }}>
-                    Progress: {a.collected_responses} / {a.target_responses}
+                    <div className="assignment-progress-copy">
+                      <strong>{a.collected_responses} of {a.target_responses} responses</strong>
+                      <span className={a.target_reached ? 'assignment-target-reached' : ''}>
+                        {a.target_reached ? 'Target reached' : `${a.remaining_responses} remaining`}
+                      </span>
+                    </div>
+                    <div
+                      className="assignment-progress-track"
+                      role="progressbar"
+                      aria-label={`${a.survey_title} response target`}
+                      aria-valuemin={0}
+                      aria-valuemax={a.target_responses}
+                      aria-valuenow={Math.min(a.collected_responses, a.target_responses)}
+                    >
+                      <span style={{ width: `${Math.min(100, (a.collected_responses / a.target_responses) * 100)}%` }} />
+                    </div>
                     {a.due_date ? ` • Due ${new Date(a.due_date).toLocaleDateString()}` : ''}
                     {a.assigned_area ? <div style={{ marginTop: 8 }}><strong>Area:</strong> {a.assigned_area}</div> : null}
                     {a.instructions ? <div style={{ marginTop: 5 }}><strong>Instructions:</strong> {a.instructions}</div> : null}

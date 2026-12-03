@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { Eye, Plus, Trash2 } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import { useAuth } from '../../contexts/AuthContext';
 import api from '../../services/api';
@@ -44,9 +45,11 @@ export default function AssignmentsPage() {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const assignableSurveys = surveys.filter((survey) => survey.status === 'published');
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    setError('');
+  const loadData = useCallback(async ({ quiet = false } = {}) => {
+    if (!quiet) {
+      setLoading(true);
+      setError('');
+    }
     try {
       const [assignRes, surveyRes] = await Promise.all([
         api.get('/assignments', { params: statusFilter ? { status: statusFilter } : {} }),
@@ -60,14 +63,18 @@ export default function AssignmentsPage() {
         setSurveyors(usersRes.data);
       }
     } catch (err) {
-      setError(err.response?.data?.detail || 'Failed to load assignments.');
+      if (!quiet) setError(err.response?.data?.detail || 'Failed to load assignments.');
     } finally {
-      setLoading(false);
+      if (!quiet) setLoading(false);
     }
   }, [isAdmin, statusFilter]);
 
   useEffect(() => {
     loadData();
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') loadData({ quiet: true });
+    }, 15000);
+    return () => window.clearInterval(intervalId);
   }, [loadData]);
 
   const handleCreate = async (e) => {
@@ -160,7 +167,7 @@ export default function AssignmentsPage() {
             <table>
               <thead>
                 <tr>
-                  <th>Survey</th>
+                  <th>Survey / Assignment IDs</th>
                   <th>Surveyor</th>
                   <th>Priority</th>
                   <th>Progress</th>
@@ -173,7 +180,15 @@ export default function AssignmentsPage() {
               <tbody>
                 {assignments.map((a) => (
                   <tr key={a.id}>
-                    <td style={{ fontWeight: 600 }}>{a.survey_title || a.survey_id}</td>
+                    <td>
+                      <div style={{ fontWeight: 600 }}>{a.survey_title || a.survey_id}</div>
+                      <div style={{ color: 'var(--text-muted)', fontSize: 10.5, overflowWrap: 'anywhere', marginTop: 3 }}>
+                        Survey ID: {a.survey_id}
+                      </div>
+                      <div style={{ color: 'var(--text-muted)', fontSize: 10.5, overflowWrap: 'anywhere' }}>
+                        Assignment ID: {a.id}
+                      </div>
+                    </td>
                     <td>
                       {isAdmin ? (
                         <select
@@ -195,8 +210,23 @@ export default function AssignmentsPage() {
                     <td>
                       <span className={`badge ${PRIORITY_BADGE[a.priority]}`}>{a.priority}</span>
                     </td>
-                    <td>
-                      {a.collected_responses} / {a.target_responses}
+                    <td className="assignment-progress-cell">
+                      <div className="assignment-progress-copy">
+                        <strong>{a.collected_responses} of {a.target_responses} responses</strong>
+                        <span className={a.target_reached ? 'assignment-target-reached' : ''}>
+                          {a.target_reached ? 'Target reached' : `${a.remaining_responses} remaining`}
+                        </span>
+                      </div>
+                      <div
+                        className="assignment-progress-track"
+                        role="progressbar"
+                        aria-label={`${a.survey_title || 'Survey'} response target`}
+                        aria-valuemin={0}
+                        aria-valuemax={a.target_responses}
+                        aria-valuenow={Math.min(a.collected_responses, a.target_responses)}
+                      >
+                        <span style={{ width: `${Math.min(100, (a.collected_responses / a.target_responses) * 100)}%` }} />
+                      </div>
                     </td>
                     <td style={{ fontSize: 13, maxWidth: 260 }}>
                       <strong>{a.assigned_area || 'No area specified'}</strong>
@@ -209,7 +239,16 @@ export default function AssignmentsPage() {
                       <span className={`badge ${STATUS_BADGE[a.status]}`}>{a.status.replace('_', ' ')}</span>
                     </td>
                     <td style={{ textAlign: 'right' }}>
-                      <div style={{ display: 'inline-flex', gap: 8 }}>
+                      <div style={{ display: 'inline-flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                        {isAdmin && (
+                          <Link
+                            to={`/responses?survey_id=${a.survey_id}&assignment_id=${a.id}`}
+                            className="btn btn-secondary btn-sm"
+                            style={{ textDecoration: 'none' }}
+                          >
+                            <Eye size={14} /> Responses
+                          </Link>
+                        )}
                         {!isAdmin && a.status !== 'completed' && (
                           <button
                             type="button"
