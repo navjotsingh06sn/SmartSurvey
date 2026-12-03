@@ -56,7 +56,7 @@ app.add_middleware(
 
 # Simple in-memory rate limiter for sensitive auth endpoints
 _AUTH_RATE_BUCKETS: dict[str, list[float]] = defaultdict(list)
-_RATE_LIMITED_PATHS = {
+_RATE_LIMITED_PATHS = {                    
     "/api/v1/auth/login",
     "/api/v1/auth/register",
     "/api/v1/auth/forgot-password",

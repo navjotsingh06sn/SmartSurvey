@@ -86,5 +86,8 @@ npm run build
 ## Production Deployment Notes
 
 - Set `ENVIRONMENT=production`, `DEBUG=false`, and a strong random `SECRET_KEY` in `backend/.env`.
+- On Render, set `DATABASE_URL` on the **backend Web Service** to the hosted PostgreSQL connection string (for example, the pooled Neon URL). Keep `sslmode=require` in the URL. Do not use the local `localhost:5432` development URL.
+- Set the backend service's pre-deploy command to `alembic upgrade head` so the existing Alembic migrations are applied to the configured database before the new release starts. Set the service root directory to `backend` if its commands run from that folder.
+- Set `ENVIRONMENT=production` and `DEBUG=false` in the Render backend environment. Production startup rejects a local database URL rather than serving login and session requests that will fail with HTTP 500.
 - Run FastAPI behind a reverse proxy (e.g., Nginx/Caddy) with HTTPS/WSS enabled so Browser Geolocation, Service Workers, and `wss://` WebSockets operate securely.
 - Serve `frontend/dist/` via your reverse proxy or static host and proxy `/api/*` and `/uploads/*` to Uvicorn (`uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 4`).

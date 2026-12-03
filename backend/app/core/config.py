@@ -2,6 +2,15 @@ from functools import lru_cache
 from typing import List
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
+
+
+def normalize_database_url(database_url: str) -> str:
+    """Normalize hosted PostgreSQL URLs for the Psycopg 3 driver we install."""
+    url = make_url(database_url.strip())
+    if url.drivername in {"postgres", "postgresql"}:
+        url = url.set(drivername="postgresql+psycopg")
+    return url.render_as_string(hide_password=False)
 
 
 class Settings(BaseSettings):
@@ -45,6 +54,12 @@ class Settings(BaseSettings):
             using_default_key = self.SECRET_KEY == "dev-secret-key-change-in-production-32-chars-min"
             if using_default_key or len(self.SECRET_KEY) < 32:
                 raise ValueError("Production requires a unique SECRET_KEY with at least 32 characters")
+            database_url = make_url(self.DATABASE_URL)
+            if database_url.host in {None, "localhost", "127.0.0.1", "::1"}:
+                raise ValueError(
+                    "Production requires DATABASE_URL to point to a hosted PostgreSQL database; "
+                    "the local development database cannot be used on Render."
+                )
         return self
 
     @property
