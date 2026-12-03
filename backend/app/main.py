@@ -83,6 +83,12 @@ async def security_and_rate_limit_middleware(request: Request, call_next):
         _AUTH_RATE_BUCKETS[key] = window
 
     response = await call_next(request)
+    if request.url.path.startswith("/api/"):
+        # Authenticated API responses must never be stored or conditionally revalidated
+        # by the browser/CDN; a 304 has no JSON body and breaks JWT session hydration.
+        response.headers["Cache-Control"] = "private, no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"

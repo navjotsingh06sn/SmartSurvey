@@ -23,8 +23,10 @@ export default function LoginPage() {
     try {
       await login(email, password);
       const returnTo = location.state?.from;
+      const isAuthPage = typeof returnTo === 'string' &&
+        /^\/(login|register|verify-email|forgot-password|reset-password)(\/|\?|#|$)/.test(returnTo);
       const safeReturnTo =
-        typeof returnTo === 'string' && returnTo.startsWith('/') && !returnTo.startsWith('//')
+        typeof returnTo === 'string' && returnTo.startsWith('/') && !returnTo.startsWith('//') && !isAuthPage
           ? returnTo
           : '/dashboard';
       navigate(safeReturnTo, { replace: true });

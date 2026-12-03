@@ -15,7 +15,12 @@ export function AuthProvider({ children }) {
       return;
     }
     try {
-      const { data } = await api.get(API_ENDPOINTS.currentUser);
+      // A cache revalidation can return 304 without a response body. Axios treats that
+      // as an error, which used to clear a valid session and send the user back to login.
+      const { data } = await api.get(API_ENDPOINTS.currentUser, {
+        params: { _session_check: Date.now() },
+        headers: { 'Cache-Control': 'no-store' },
+      });
       setUser(data);
     } catch {
       localStorage.removeItem('access_token');
