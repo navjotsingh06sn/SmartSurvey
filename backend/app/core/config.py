@@ -43,10 +43,11 @@ class Settings(BaseSettings):
     SMTP_FROM_EMAIL: str = ""
     SMTP_USE_TLS: bool = True
 
-    EMAIL_PROVIDER: str = "smtp"
+    EMAIL_PROVIDER: str = "brevo"
     BREVO_API_KEY: str = ""
     BREVO_SENDER_EMAIL: str = ""
-    BREVO_SENDER_NAME: str = "SmartSurvey"
+    BREVO_SENDER_NAME: str = "Smart Survey"
+    RENDER: bool = False
 
     UPLOAD_DIR: str = "uploads"
 
@@ -60,7 +61,7 @@ class Settings(BaseSettings):
             raise ValueError("ALGORITHM must be HS256 when using SECRET_KEY signing")
         if self.EMAIL_PROVIDER.strip().lower() not in {"smtp", "brevo"}:
             raise ValueError("EMAIL_PROVIDER must be either 'smtp' or 'brevo'")
-        if self.ENVIRONMENT.strip().lower() in {"production", "prod"}:
+        if self.is_production:
             using_default_key = self.SECRET_KEY == "dev-secret-key-change-in-production-32-chars-min"
             if using_default_key or len(self.SECRET_KEY) < 32:
                 raise ValueError("Production requires a unique SECRET_KEY with at least 32 characters")
@@ -93,6 +94,14 @@ class Settings(BaseSettings):
         if self.EMAIL_PROVIDER.strip().lower() == "brevo":
             return self.brevo_configured
         return self.smtp_configured
+
+    @property
+    def is_production(self) -> bool:
+        return self.RENDER or self.ENVIRONMENT.strip().lower() in {"production", "prod"}
+
+    @property
+    def is_development(self) -> bool:
+        return not self.is_production and self.ENVIRONMENT.strip().lower() in {"development", "dev", "local"}
 
 
 @lru_cache

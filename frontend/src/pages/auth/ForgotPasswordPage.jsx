@@ -18,7 +18,7 @@ export default function ForgotPasswordPage() {
     try {
       const { data } = await api.post(API_ENDPOINTS.auth.forgotPassword, { email });
       setMessage(data.message);
-      if (data.dev_token) setDevToken(data.dev_token);
+      if (import.meta.env.DEV && data.dev_token) setDevToken(data.dev_token);
     } catch (err) {
       setError(err.response?.data?.detail || 'Request failed.');
     } finally {
@@ -39,7 +39,7 @@ export default function ForgotPasswordPage() {
         {message && (
           <div className="alert alert-success">
             <div>{message}</div>
-            {devToken && (
+            {import.meta.env.DEV && devToken && (
               <div style={{ marginTop: 8, fontSize: 13 }}>
                 Dev mode:{' '}
                 <Link to={`/reset-password?token=${encodeURIComponent(devToken)}`}>

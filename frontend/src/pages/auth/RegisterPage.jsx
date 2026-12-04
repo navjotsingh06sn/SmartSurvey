@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import AuthCharacterShell from '../../components/auth/AuthCharacterShell';
 import PasswordInput from '../../components/PasswordInput';
 import { useAuth } from '../../contexts/AuthContext';
@@ -7,6 +7,7 @@ import { useLanguageSound } from '../../contexts/LanguageSoundContext';
 
 export default function RegisterPage() {
   const { register } = useAuth();
+  const navigate = useNavigate();
   const { t } = useLanguageSound();
   const [form, setForm] = useState({
     full_name: '',
@@ -37,11 +38,15 @@ export default function RegisterPage() {
       const res = await register(form);
       setSuccess(res.message);
       setEmailSent(res.verification_email_sent !== false);
-      const developmentOtp = res.verification_otp_dev || res.verification_token_dev;
-      if (developmentOtp) {
-        setDevToken(developmentOtp);
-      }
+      const developmentOtp = import.meta.env.DEV
+        ? (res.verification_otp_dev || res.verification_token_dev)
+        : '';
+      if (developmentOtp) setDevToken(developmentOtp);
     } catch (err) {
+      if ([502, 503].includes(err.response?.status)) {
+        navigate(`/verify-email?email=${encodeURIComponent(form.email)}&delivery=failed`);
+        return;
+      }
       setError(err.response?.data?.detail || 'Registration failed.');
     } finally {
       setSubmitting(false);
@@ -61,7 +66,7 @@ export default function RegisterPage() {
         {success && (
           <div className={`alert ${devToken ? 'alert-info' : emailSent ? 'alert-success' : 'alert-error'}`}>
             <div>{success}</div>
-            {devToken && (
+            {import.meta.env.DEV && devToken && (
               <div style={{ marginTop: 8, fontSize: 13 }}>
                 Development verification code: <strong>{devToken}</strong>
               </div>

@@ -73,3 +73,83 @@ def test_brevo_sender_falls_back_to_existing_smtp_from_address():
     )
     assert configured.email_configured
     assert configured.brevo_sender_email == "legacy-verified@example.com"
+
+
+
+def test_render_marker_forces_production_mode_even_if_environment_says_development():
+    configured = Settings(
+        _env_file=None,
+        ENVIRONMENT="development",
+        RENDER=True,
+        SECRET_KEY="s" * 48,
+        DATABASE_URL="postgresql+psycopg://user:pass@db.example.com/survey",
+    )
+    assert configured.is_production is True
+    assert configured.is_development is False
+
+
+def test_verification_email_contains_html_and_plain_text_with_expiry(monkeypatch):
+    calls = {}
+    monkeypatch.setattr(email_service, "settings", SimpleNamespace(BREVO_SENDER_NAME="Smart Survey"))
+    def capture(*args):
+        calls["args"] = args
+        return True
+    monkeypatch.setattr(email_service, "send_email", capture)
+
+    assert email_service.send_verification_email("person@example.com", "048219") is True
+    recipient, subject, plain_text, html_body = calls["args"]
+    assert recipient == "person@example.com"
+    assert subject == "Verify your Smart Survey email address"
+    assert "048219" in plain_text and "expires in 10 minutes" in plain_text
+    assert "048219" in html_body and "expires in 10 minutes" in html_body
+    assert "<table" in html_body
+
+
+def test_brevo_rejected_statuses_return_failure_without_logging_secrets(monkeypatch, caplog):
+    configured = Settings(
+        _env_file=None,
+        ENVIRONMENT="production",
+        SECRET_KEY="s" * 48,
+        DATABASE_URL="postgresql+psycopg://user:pass@db.example.com/survey",
+        EMAIL_PROVIDER="brevo",
+        BREVO_API_KEY="private-test-key",
+        BREVO_SENDER_EMAIL="verified@example.com",
+    )
+    monkeypatch.setattr(email_service, "settings", configured)
+    for response_code in (401, 403, 429):
+        monkeypatch.setattr(email_service.httpx, "post", lambda *args, _code=response_code, **kwargs: SimpleNamespace(status_code=_code))
+        assert not email_service.send_email("recipient@example.com", "Test", "OTP 884201")
+    output = caplog.text
+    assert "private-test-key" not in output
+    assert "884201" not in output
+    assert "recipient@example.com" not in output
+    assert "r***@example.com" in output
+
+
+def test_brevo_timeout_returns_failure(monkeypatch):
+    configured = Settings(
+        _env_file=None,
+        ENVIRONMENT="production",
+        SECRET_KEY="s" * 48,
+        DATABASE_URL="postgresql+psycopg://user:pass@db.example.com/survey",
+        EMAIL_PROVIDER="brevo",
+        BREVO_API_KEY="test-api-key",
+        BREVO_SENDER_EMAIL="verified@example.com",
+    )
+    monkeypatch.setattr(email_service, "settings", configured)
+    monkeypatch.setattr(email_service.httpx, "post", lambda *args, **kwargs: (_ for _ in ()).throw(httpx.TimeoutException("timeout")))
+    assert not email_service.send_email("recipient@example.com", "Test", "body")
+
+
+
+def test_email_provider_defaults_to_brevo():
+    assert Settings(_env_file=None).EMAIL_PROVIDER == "brevo"
+
+
+def test_email_otp_is_six_digits():
+    from app.core.security import generate_email_otp
+
+    for _ in range(20):
+        otp = generate_email_otp()
+        assert len(otp) == 6
+        assert otp.isdigit()

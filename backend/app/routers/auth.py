@@ -1,7 +1,11 @@
 from datetime import datetime, timedelta, timezone
+import hmac
+import logging
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 import jwt
 from sqlalchemy.orm import Session, joinedload
 
@@ -35,10 +39,23 @@ from app.services.audit_service import record_audit_log
 from app.services.email_service import send_password_reset_email, send_verification_email
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
+logger = logging.getLogger("smart_survey.auth")
 
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _generate_unique_email_otp(db: Session, email: str) -> str:
+    for _ in range(20):
+        otp = generate_email_otp()
+        token_hash = hash_token(f"{email}:{otp}")
+        if not db.query(AuthToken.id).filter(AuthToken.token_hash == token_hash).first():
+            return otp
+    raise HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="Unable to create a verification code right now. Please retry shortly.",
+    )
 
 
 def _issue_token_pair(db: Session, user: User) -> TokenResponse:
@@ -70,9 +87,8 @@ def register(
     if existing:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="An account with this email already exists",
+            detail="An account with this email already exists. If it is awaiting verification, use Resend code.",
         )
-
     if payload.role == UserRole.ADMIN:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -88,63 +104,78 @@ def register(
         is_active=True,
     )
     db.add(user)
-    db.flush()
-
-    profile = UserProfile(
-        user_id=user.id,
-        full_name=payload.full_name.strip(),
-        phone=payload.phone,
-        organization=payload.organization,
-    )
-    db.add(profile)
-
-    otp = generate_email_otp()
-    db.add(
-        AuthToken(
-            user_id=user.id,
-            token_hash=hash_token(f"{email}:{otp}"),
-            token_type=TokenType.EMAIL_VERIFICATION,
-            expires_at=_utc_now() + timedelta(minutes=10),
+    try:
+        db.flush()
+        db.add(
+            UserProfile(
+                user_id=user.id,
+                full_name=payload.full_name.strip(),
+                phone=payload.phone,
+                organization=payload.organization,
+            )
         )
-    )
-
-    record_audit_log(
-        db,
-        action="user.register",
-        entity_type="user",
-        entity_id=str(user.id),
-        user_id=user.id,
-        details={"role": user.role.value, "auto_approved": False},
-        ip_address=request.client.host if request.client else None,
-    )
-    db.commit()
+        record_audit_log(
+            db,
+            action="user.register",
+            entity_type="user",
+            entity_id=str(user.id),
+            user_id=user.id,
+            details={"role": user.role.value, "auto_approved": False},
+            ip_address=request.client.host if request.client else None,
+        )
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this email already exists. If it is awaiting verification, use Resend code.",
+        ) from exc
     db.refresh(user)
 
+    now = _utc_now()
+    otp = _generate_unique_email_otp(db, email)
+    token_record = AuthToken(
+        user_id=user.id,
+        token_hash=hash_token(f"{email}:{otp}"),
+        token_type=TokenType.EMAIL_VERIFICATION,
+        expires_at=now + timedelta(minutes=10),
+    )
+    db.add(token_record)
+    db.commit()
+
     email_sent = send_verification_email(user.email, otp)
+    delivery_succeeded = email_sent and settings.email_configured
+    if not delivery_succeeded:
+        if settings.is_development and not settings.email_configured:
+            approval_note = "After verifying your email, an administrator must approve your account before login."
+            return RegisterResponse(
+                message=f"Registration successful. Email delivery is not configured, so use the local development code below. {approval_note}",
+                user=UserRead.model_validate(user),
+                verification_otp_dev=otp,
+                verification_token_dev=otp,
+                verification_email_sent=False,
+            )
+
+        token_record.revoked_at = _utc_now()
+        db.commit()
+        logger.error(
+            "verification_email_unavailable provider=%s",
+            settings.EMAIL_PROVIDER.strip().lower(),
+        )
+        error_status = status.HTTP_503_SERVICE_UNAVAILABLE if not settings.email_configured else status.HTTP_502_BAD_GATEWAY
+        raise HTTPException(
+            status_code=error_status,
+            detail="Your account was created, but the verification email could not be delivered. Use Resend code on the verification page, or contact the administrator if the problem continues.",
+        )
 
     approval_note = "After verifying your email, an administrator must approve your account before login."
-    verification_email_sent = email_sent and settings.email_configured
-    if verification_email_sent:
-        registration_message = (
-            f"Registration successful. Enter the 6-digit verification code sent to {user.email}. "
-            f"The code expires in 10 minutes. {approval_note}"
-        )
-    elif settings.ENVIRONMENT == "development" and not settings.email_configured:
-        registration_message = (
-            "Registration successful. Email delivery is not configured, so use the development code shown below "
-            f"to verify {user.email}. {approval_note}"
-        )
-    else:
-        registration_message = (
-            "Your account was created, but the verification email could not be sent. "
-            "Check the configured email provider and request a new code afterward."
-        )
     return RegisterResponse(
-        message=registration_message,
+        message=(
+            f"Registration successful. A verification code was sent to {user.email}; it expires in 10 minutes. "
+            f"{approval_note}"
+        ),
         user=UserRead.model_validate(user),
-        verification_otp_dev=otp if settings.ENVIRONMENT == "development" and not settings.email_configured else None,
-        verification_token_dev=otp if settings.ENVIRONMENT == "development" and not settings.email_configured else None,
-        verification_email_sent=verification_email_sent,
+        verification_email_sent=True,
     )
 
 
@@ -153,43 +184,42 @@ def verify_email(payload: VerifyEmailRequest, db: Session = Depends(get_db)) -> 
     now = _utc_now()
     user = None
     token_record = None
+
     if payload.email and payload.otp:
         email = payload.email.strip().lower()
-        user = db.query(User).filter(User.email == email).first()
-        if user:
+        user = db.query(User).filter(User.email == email).with_for_update().first()
+        if user and not user.is_email_verified:
             token_record = (
                 db.query(AuthToken)
                 .filter(
                     AuthToken.user_id == user.id,
-                    AuthToken.token_hash == hash_token(f"{email}:{payload.otp}"),
                     AuthToken.token_type == TokenType.EMAIL_VERIFICATION,
                     AuthToken.used_at.is_(None),
                     AuthToken.revoked_at.is_(None),
-                    AuthToken.expires_at > now,
-                    AuthToken.verification_attempts < 5,
                 )
+                .order_by(AuthToken.created_at.desc())
+                .with_for_update()
                 .first()
             )
-            if not token_record:
-                active = (
-                    db.query(AuthToken)
-                    .filter(
-                        AuthToken.user_id == user.id,
-                        AuthToken.token_type == TokenType.EMAIL_VERIFICATION,
-                        AuthToken.used_at.is_(None),
-                        AuthToken.revoked_at.is_(None),
-                        AuthToken.expires_at > now,
+            submitted_hash = hash_token(f"{email}:{payload.otp}")
+            if token_record and token_record.expires_at > now and token_record.verification_attempts < 5:
+                if hmac.compare_digest(token_record.token_hash, submitted_hash):
+                    token_record.used_at = now
+                    user.is_email_verified = True
+                    record_audit_log(
+                        db,
+                        action="user.verify_email",
+                        entity_type="user",
+                        entity_id=str(user.id),
+                        user_id=user.id,
                     )
-                    .order_by(AuthToken.created_at.desc())
-                    .first()
-                )
-                if active:
-                    active.verification_attempts += 1
-                    if active.verification_attempts >= 5:
-                        active.revoked_at = now
                     db.commit()
-    elif payload.token and settings.ENVIRONMENT == "development":
-        # Keep the development-only shortcut used by existing local setup scripts.
+                    return MessageResponse(message="Email verified successfully.")
+                token_record.verification_attempts += 1
+                if token_record.verification_attempts >= 5:
+                    token_record.revoked_at = now
+                db.commit()
+    elif payload.token and settings.is_development:
         candidates = (
             db.query(AuthToken, User)
             .join(User, User.id == AuthToken.user_id)
@@ -200,32 +230,31 @@ def verify_email(payload: VerifyEmailRequest, db: Session = Depends(get_db)) -> 
                 AuthToken.expires_at > now,
                 AuthToken.verification_attempts < 5,
             )
+            .with_for_update()
             .all()
         )
         for candidate, candidate_user in candidates:
-            if candidate.token_hash == hash_token(f"{candidate_user.email}:{payload.token}"):
+            candidate_hash = hash_token(f"{candidate_user.email}:{payload.token}")
+            if hmac.compare_digest(candidate.token_hash, candidate_hash):
                 token_record, user = candidate, candidate_user
                 break
-    if not token_record:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid, expired, or locked verification code",
-        )
+        if token_record and user:
+            token_record.used_at = now
+            user.is_email_verified = True
+            record_audit_log(
+                db,
+                action="user.verify_email",
+                entity_type="user",
+                entity_id=str(user.id),
+                user_id=user.id,
+            )
+            db.commit()
+            return MessageResponse(message="Email verified successfully.")
 
-    if not user:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
-
-    token_record.used_at = now
-    user.is_email_verified = True
-    record_audit_log(
-        db,
-        action="user.verify_email",
-        entity_type="user",
-        entity_id=str(user.id),
-        user_id=user.id,
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail="Invalid, expired, or locked verification code",
     )
-    db.commit()
-    return MessageResponse(message="Email verified successfully.")
 
 
 @router.post("/resend-verification", response_model=MessageResponse)
@@ -234,42 +263,102 @@ def resend_verification(
     db: Session = Depends(get_db),
 ) -> MessageResponse:
     email = payload.email.strip().lower()
-    user = db.query(User).filter(User.email == email).first()
-    dev_token = None
-    if user and not user.is_email_verified:
-        now = _utc_now()
-        db.query(AuthToken).filter(
+    user = db.query(User).filter(User.email == email).with_for_update().first()
+    generic_message = "If your account exists and is unverified, a new verification code has been sent. Check your email and spam folder."
+    if not user or user.is_email_verified:
+        return MessageResponse(message=generic_message)
+
+    if not settings.email_configured and not settings.is_development:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Email verification is temporarily unavailable. Please contact the administrator.",
+        )
+
+    now = _utc_now()
+    hour_ago = now - timedelta(hours=1)
+    recent_count = (
+        db.query(func.count(AuthToken.id))
+        .filter(
+            AuthToken.user_id == user.id,
+            AuthToken.token_type == TokenType.EMAIL_VERIFICATION,
+            AuthToken.created_at >= hour_ago,
+        )
+        .scalar()
+        or 0
+    )
+    if recent_count >= 5:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many verification emails were requested. Try again in an hour.",
+            headers={"Retry-After": "3600"},
+        )
+
+    latest_active = (
+        db.query(AuthToken)
+        .filter(
             AuthToken.user_id == user.id,
             AuthToken.token_type == TokenType.EMAIL_VERIFICATION,
             AuthToken.used_at.is_(None),
             AuthToken.revoked_at.is_(None),
-        ).update({"revoked_at": now})
+        )
+        .order_by(AuthToken.created_at.desc())
+        .with_for_update()
+        .first()
+    )
+    if latest_active and latest_active.created_at > now - timedelta(seconds=60):
+        remaining = max(1, 60 - int((now - latest_active.created_at).total_seconds()))
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Please wait {remaining} seconds before requesting another code.",
+            headers={"Retry-After": str(remaining)},
+        )
 
-        otp = generate_email_otp()
+    otp = _generate_unique_email_otp(db, email)
+    email_sent = send_verification_email(user.email, otp)
+    if not email_sent:
+        # Record failed sends for the per-account hourly limit without invalidating
+        # the previously delivered code.
         db.add(
             AuthToken(
                 user_id=user.id,
                 token_hash=hash_token(f"{email}:{otp}"),
                 token_type=TokenType.EMAIL_VERIFICATION,
                 expires_at=now + timedelta(minutes=10),
+                revoked_at=now,
             )
         )
         db.commit()
-        email_sent = send_verification_email(user.email, otp)
-        if settings.ENVIRONMENT == "development" and not email_sent:
-            dev_token = otp
+        error_status = status.HTTP_503_SERVICE_UNAVAILABLE if not settings.email_configured else status.HTTP_502_BAD_GATEWAY
+        raise HTTPException(
+            status_code=error_status,
+            detail="We could not send the verification email. Your current code remains valid; please try again shortly or contact the administrator.",
+        )
 
-    return MessageResponse(
-        message=(
-            "If your account exists and is unverified, a new verification code has been sent. Check your email and spam folder."
-            if user and not user.is_email_verified and email_sent
-            else "Email delivery failed. Use the development code below to verify, or contact the administrator to check the email provider configuration."
-            if user and not user.is_email_verified and settings.ENVIRONMENT == "development"
-            else "If your account exists and is unverified, a verification code will be sent when email delivery is available."
-        ),
-        dev_token=dev_token,
-        dev_otp=dev_token,
+    db.query(AuthToken).filter(
+        AuthToken.user_id == user.id,
+        AuthToken.token_type == TokenType.EMAIL_VERIFICATION,
+        AuthToken.used_at.is_(None),
+        AuthToken.revoked_at.is_(None),
+    ).update({"revoked_at": now}, synchronize_session=False)
+    db.add(
+        AuthToken(
+            user_id=user.id,
+            token_hash=hash_token(f"{email}:{otp}"),
+            token_type=TokenType.EMAIL_VERIFICATION,
+            expires_at=now + timedelta(minutes=10),
+        )
     )
+    db.commit()
+
+    if settings.is_development and not settings.email_configured:
+        return MessageResponse(
+            message="Development code created. Email delivery is not configured locally.",
+            dev_token=otp,
+            dev_otp=otp,
+        )
+    return MessageResponse(message=generic_message)
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -427,7 +516,7 @@ def forgot_password(
         )
         db.commit()
         send_password_reset_email(user.email, raw_token)
-        if settings.ENVIRONMENT == "development" and not settings.email_configured:
+        if settings.is_development and not settings.email_configured:
             dev_token = raw_token
 
     return MessageResponse(
