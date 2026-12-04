@@ -38,6 +38,29 @@ def test_brevo_email_uses_https_api_and_configured_sender(monkeypatch):
     assert calls["timeout"] == 15
 
 
+def test_brevo_api_key_is_trimmed_before_request(monkeypatch):
+    configured = Settings(
+        _env_file=None,
+        ENVIRONMENT="production",
+        SECRET_KEY="s" * 48,
+        DATABASE_URL="postgresql+psycopg://user:pass@db.example.com/survey",
+        EMAIL_PROVIDER="brevo",
+        BREVO_API_KEY="  test-api-key\r\n",
+        BREVO_SENDER_EMAIL="verified@example.com",
+    )
+    calls = {}
+
+    def fake_post(url, *, headers, json, timeout):
+        calls.update(headers=headers)
+        return SimpleNamespace(status_code=201)
+
+    monkeypatch.setattr(email_service, "settings", configured)
+    monkeypatch.setattr(email_service.httpx, "post", fake_post)
+
+    assert email_service.send_email("surveyor@example.com", "Verify", "Your code")
+    assert calls["headers"]["api-key"] == "test-api-key"
+
+
 def test_brevo_email_api_failure_returns_false(monkeypatch):
     configured = Settings(
         _env_file=None,
@@ -124,6 +147,8 @@ def test_brevo_rejected_statuses_return_failure_without_logging_secrets(monkeypa
     assert "884201" not in output
     assert "recipient@example.com" not in output
     assert "r***@example.com" in output
+    assert "reason=invalid_or_missing_api_key" in output
+    assert "reason=forbidden_or_sender_rejected" in output
 
 
 def test_brevo_timeout_returns_failure(monkeypatch):

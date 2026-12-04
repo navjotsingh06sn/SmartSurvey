@@ -23,8 +23,10 @@ def _mask_email(email: str) -> str:
 
 
 def _provider_error_category(status_code: int) -> str:
-    if status_code in (401, 403):
-        return "credentials_or_sender_rejected"
+    if status_code == 401:
+        return "invalid_or_missing_api_key"
+    if status_code == 403:
+        return "forbidden_or_sender_rejected"
     if status_code == 429:
         return "rate_limited"
     if status_code >= 500 or status_code in (408, 425):
@@ -62,7 +64,9 @@ def send_email(to_email: str, subject: str, body_text: str, body_html: Optional[
                 BREVO_EMAIL_URL,
                 headers={
                     "accept": "application/json",
-                    "api-key": settings.BREVO_API_KEY,
+                    # Render secrets can accidentally include surrounding whitespace
+                    # when copied. Brevo treats that as a different (invalid) key.
+                    "api-key": settings.BREVO_API_KEY.strip(),
                     "content-type": "application/json",
                 },
                 json=email_payload,
