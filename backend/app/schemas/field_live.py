@@ -12,8 +12,9 @@ class GpsPingRequest(BaseModel):
     latitude: float = Field(ge=-90, le=90)
     longitude: float = Field(ge=-180, le=180)
     accuracy_meters: Optional[float] = Field(default=None, ge=0)
-    speed: Optional[float] = None
-    heading: Optional[float] = None
+    speed: Optional[float] = Field(default=None, ge=0, le=100)
+    heading: Optional[float] = Field(default=None, ge=0, le=360)
+    captured_at: Optional[datetime] = None
 
 
 class LiveSurveyorLocationRead(BaseModel):

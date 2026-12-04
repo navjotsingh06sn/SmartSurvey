@@ -9,9 +9,11 @@ from sqlalchemy import (
     Enum,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -39,6 +41,7 @@ class AssignmentStatus(str, enum.Enum):
 
 class FieldSessionStatus(str, enum.Enum):
     ACTIVE = "active"
+    PAUSED = "paused"
     COMPLETED = "completed"
     CANCELLED = "cancelled"
 
@@ -84,10 +87,22 @@ class SurveyAssignment(Base):
 
 class FieldSession(Base):
     __tablename__ = "field_sessions"
+    __table_args__ = (
+        Index(
+            "uq_field_sessions_one_open_per_surveyor",
+            "surveyor_id",
+            unique=True,
+            postgresql_where=text("status IN ('active', 'paused')"),
+            sqlite_where=text("status IN ('active', 'paused')"),
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     surveyor_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    survey_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("surveys.id", ondelete="SET NULL"), nullable=True, index=True
     )
     assignment_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True), ForeignKey("survey_assignments.id", ondelete="SET NULL"), nullable=True, index=True
@@ -100,6 +115,11 @@ class FieldSession(Base):
     )
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
     ended_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    paused_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    resumed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    paused_duration_seconds: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    total_distance_meters: Mapped[float] = mapped_column(Float, default=0, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
     start_latitude: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     start_longitude: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     end_latitude: Mapped[Optional[float]] = mapped_column(Float, nullable=True)

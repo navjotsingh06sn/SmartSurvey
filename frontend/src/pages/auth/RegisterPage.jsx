@@ -54,7 +54,7 @@ export default function RegisterPage() {
         <div className="auth-header">
           <div className="brand-mark">S</div>
           <h1 className="auth-title">Create your account</h1>
-          <p className="auth-subtitle">Join SmartSurvey as a Surveyor, Collaborator, or initial Admin</p>
+          <p className="auth-subtitle">Create a Surveyor or Collaborator account</p>
         </div>
 
         {error && <div className="alert alert-error">{error}</div>}
@@ -129,7 +129,6 @@ export default function RegisterPage() {
             >
               <option value="surveyor">Surveyor</option>
               <option value="collaborator">Collaborator</option>
-              <option value="admin">Admin (First system setup only)</option>
             </select>
           </div>
 

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { CloudOff, MapPin, Play, RefreshCw, Square, Wifi } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { CloudOff, MapPin, Pause, Play, RefreshCw, Square, Wifi } from 'lucide-react';
 import SurveyorCharacter from '../../components/characters/SurveyorCharacter';
 import SurveyFormRenderer from '../../components/SurveyFormRenderer';
 import { useOfflineSync } from '../../hooks/useOfflineSync';
@@ -70,6 +70,7 @@ export default function FieldWorkspacePage() {
   const [lastRefreshedAt, setLastRefreshedAt] = useState(null);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const openedSessionRef = useRef(null);
 
   const loadWorkspace = useCallback(async ({ quiet = false, cacheSurveyDefinitions = true } = {}) => {
     if (!quiet) setLoading(true);
@@ -107,7 +108,8 @@ export default function FieldWorkspacePage() {
 
   const { isOnline, pendingItems, syncing, lastSyncMessage, refreshQueue, syncNow } =
     useOfflineSync(loadWorkspace);
-  const { trackingState, lastCoords, retryTracking } = useSessionGpsTracker(activeSession);
+  const { trackingState, lastCoords, pendingCount: pendingGpsCount, flushPendingPoints, retryTracking } =
+    useSessionGpsTracker(activeSession);
 
   useEffect(() => {
     loadWorkspace();
@@ -141,6 +143,7 @@ export default function FieldWorkspacePage() {
         assignment_id: assignment.id,
         latitude: coords.latitude,
         longitude: coords.longitude,
+        accuracy_meters: coords.accuracy_meters,
       });
       setActiveSession(data);
       setMessage('Assignment started. GPS captured; opening its questions.');
@@ -155,11 +158,16 @@ export default function FieldWorkspacePage() {
     if (!activeSession) return;
     setError('');
     setMessage('');
-    const coords = await getCurrentPositionOptional();
     try {
+      if (!isOnline) throw new Error('Reconnect before ending so the session and any pending GPS points can be saved.');
+      const gpsFlushed = await flushPendingPoints();
+      if (!gpsFlushed) throw new Error('Some GPS points are still waiting to sync. Keep this page open and try again when the connection is stable.');
+      const candidateCoords = await getCurrentPositionOptional();
+      const coords = candidateCoords?.accuracy_meters <= 100 ? candidateCoords : null;
       await api.post(`/field-sessions/${activeSession.id}/end`, {
         latitude: coords?.latitude ?? null,
         longitude: coords?.longitude ?? null,
+        accuracy_meters: coords?.accuracy_meters ?? null,
       });
       setActiveSession(null);
       setMessage('Field session ended.');
@@ -169,7 +177,37 @@ export default function FieldWorkspacePage() {
     }
   };
 
-  const openAssignmentForm = async (assignment) => {
+  const handlePauseSession = async () => {
+    if (!activeSession || activeSession.status !== 'active') return;
+    setError('');
+    setMessage('');
+    try {
+      if (!isOnline) throw new Error('Reconnect before pausing so the server can save the session state.');
+      if (!(await flushPendingPoints())) throw new Error('GPS points are still syncing. Try pausing again when they finish.');
+      const { data } = await api.post(`/field-sessions/${activeSession.id}/pause`);
+      setActiveSession(data);
+      setMessage('Tracking paused. Your route is saved; resume when you are ready.');
+    } catch (err) {
+      setError(err.response?.data?.detail || err.message || 'Could not pause the session.');
+    }
+  };
+
+  const handleResumeSession = async () => {
+    if (!activeSession || activeSession.status !== 'paused') return;
+    setError('');
+    setMessage('');
+    try {
+      if (!isOnline) throw new Error('Reconnect before resuming the field session.');
+      await getCurrentPositionRequired();
+      const { data } = await api.post(`/field-sessions/${activeSession.id}/resume`);
+      setActiveSession(data);
+      setMessage('Tracking resumed. Keep this page open while you are in the field.');
+    } catch (err) {
+      setError(err.response?.data?.detail || err.message || 'Could not resume the session.');
+    }
+  };
+
+  const openAssignmentForm = useCallback(async (assignment) => {
     setError('');
     setMessage('');
     setAnswers({});
@@ -201,11 +239,25 @@ export default function FieldWorkspacePage() {
       }
       setSelectedAssignment(null);
     }
-  };
+  }, [isOnline]);
+
+  useEffect(() => {
+    if (!activeSession?.assignment_id || !assignments.length || selectedAssignment) return;
+    if (openedSessionRef.current === activeSession.id) return;
+    const assignment = assignments.find((item) => item.id === activeSession.assignment_id);
+    if (assignment) {
+      openedSessionRef.current = activeSession.id;
+      void openAssignmentForm(assignment);
+    }
+  }, [activeSession?.id, activeSession?.assignment_id, assignments, selectedAssignment, openAssignmentForm]);
 
   const handleSubmitResponse = async (e) => {
     e.preventDefault();
     if (!activeSurvey || !selectedAssignment) return;
+    if (!activeSession || activeSession.status !== 'active') {
+      setError('Resume the field session before submitting this response.');
+      return;
+    }
     setError('');
     setMessage('');
     setSubmitting(true);
@@ -276,11 +328,17 @@ export default function FieldWorkspacePage() {
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
           {activeSession && (
-            <span className={`badge ${trackingState === 'tracking' ? 'badge-success' : 'badge-warning'}`}>
-              GPS: {trackingState === 'tracking' && lastCoords
-                ? `${lastCoords.latitude.toFixed(4)}, ${lastCoords.longitude.toFixed(4)}`
-                : trackingState.replaceAll('_', ' ')}
-            </span>
+            <>
+              <span className={`badge ${activeSession.status === 'active' && trackingState === 'tracking' ? 'badge-success' : 'badge-warning'}`}>
+                {activeSession.status === 'active' && trackingState === 'tracking' ? 'LIVE TRACKING' : trackingState.replaceAll('_', ' ')}
+              </span>
+              {lastCoords && (
+                <span className="badge badge-info" title={`GPS accuracy ±${Math.round(lastCoords.accuracy_meters)} meters`}>
+                  GPS {lastCoords.latitude.toFixed(5)}, {lastCoords.longitude.toFixed(5)} · ±{Math.round(lastCoords.accuracy_meters)}m
+                </span>
+              )}
+              {pendingGpsCount > 0 && <span className="badge badge-warning">{pendingGpsCount} GPS point{pendingGpsCount === 1 ? '' : 's'} to sync</span>}
+            </>
           )}
           <span className={`badge ${isOnline ? 'badge-success' : 'badge-warning'}`}>
             {isOnline ? <Wifi size={13} style={{ marginRight: 5 }} /> : <CloudOff size={13} style={{ marginRight: 5 }} />}
@@ -312,7 +370,7 @@ export default function FieldWorkspacePage() {
       {trackingState === 'permission_denied' && activeSession && (
         <div className="alert alert-info" role="status" style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}>
           <span>
-            Chrome is blocking location for this site. Click the site icon beside the address bar, open Site settings, set Location to Allow, then retry GPS. You can still collect survey responses while GPS is off.
+            Location access is required to start field tracking. Click the site icon beside the address bar, open Site settings, set Location to Allow, then retry GPS.
           </span>
           <button type="button" className="btn btn-secondary btn-sm" onClick={retryTracking}>
             <RefreshCw size={14} /> Retry GPS
@@ -340,6 +398,24 @@ export default function FieldWorkspacePage() {
           This browser or connection does not support location. Use Chrome on localhost or a secure HTTPS site to capture GPS for this assignment.
         </div>
       )}
+      {trackingState === 'low_accuracy' && activeSession && (
+        <div className="alert alert-info" role="status">
+          GPS accuracy is too low to save this point. Keep the page open and wait for a clearer location fix.
+          <button type="button" className="btn btn-secondary btn-sm" onClick={retryTracking} style={{ marginLeft: 10 }}>
+            <RefreshCw size={14} /> Retry GPS
+          </button>
+        </div>
+      )}
+      {trackingState === 'network_interrupted' && activeSession && (
+        <div className="alert alert-info" role="status">
+          GPS updates could not reach the server. Points are being retried while this page stays open; reconnect before ending the session.
+        </div>
+      )}
+      {trackingState === 'background_limited' && activeSession && (
+        <div className="alert alert-info" role="status">
+          This browser may suspend GPS when the page is backgrounded or the phone is locked. Keep SmartSurvey open in the foreground; background tracking is not guaranteed.
+        </div>
+      )}
       {message && <div className="alert alert-success">{message}</div>}
       {lastSyncMessage && <div className="alert alert-info">{lastSyncMessage}</div>}
 
@@ -350,20 +426,31 @@ export default function FieldWorkspacePage() {
           <div>
             <div style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8 }}>
               <MapPin size={16} color="var(--primary)" />
-              {activeSession ? 'Active Field Session' : 'No Active Field Session'}
+              {activeSession ? `${activeSession.status === 'paused' ? 'Paused' : 'Active'} Field Session` : 'No Active Field Session'}
             </div>
             <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 2 }}>
               {activeSession
-                ? `Started at ${new Date(activeSession.started_at).toLocaleTimeString()} · ${activeSession.assignment_title || 'Assigned survey'}`
-                : 'Choose an assigned survey to start its field session and open its questions.'}
+                ? `Started at ${new Date(activeSession.started_at).toLocaleTimeString()} · ${activeSession.assignment_title || 'Assigned survey'} · ${(activeSession.total_distance_meters / 1000).toFixed(2)} km · ${Math.round(activeSession.duration_seconds / 60)} active min`
+                : 'Choose an assigned survey to start its field session and open its questions. Location permission is requested when you start; tracking runs while this page is open, and background tracking is not guaranteed.'}
             </div>
           </div>
         </div>
 
         {activeSession ? (
-          <button type="button" className="btn btn-danger" onClick={handleEndSession} disabled={!isOnline}>
-            <Square size={15} /> End Field Session
-          </button>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            {activeSession.status === 'active' ? (
+              <button type="button" className="btn btn-secondary" onClick={handlePauseSession} disabled={!isOnline}>
+                <Pause size={15} /> Pause Tracking
+              </button>
+            ) : (
+              <button type="button" className="btn btn-primary" onClick={handleResumeSession} disabled={!isOnline}>
+                <Play size={15} /> Resume Tracking
+              </button>
+            )}
+            <button type="button" className="btn btn-danger" onClick={handleEndSession} disabled={!isOnline}>
+              <Square size={15} /> End Field Session
+            </button>
+          </div>
         ) : (
           <span style={{ color: 'var(--text-muted)', fontSize: 13 }}>Start a survey from its assignment card below.</span>
         )}
@@ -436,7 +523,7 @@ export default function FieldWorkspacePage() {
                 placeholder={selectedAssignment.assigned_area || 'e.g. village, ward, site'}
                 autoComplete="off"
               />
-              <span className="settings-field-hint">Optional. If left blank, the assigned area is used.</span>
+              <span className="settings-field-hint">Optional. If left blank, the assigned area is used. Location is shared with the Admin only during this active field session.</span>
             </div>
             <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, marginBottom: 16, fontSize: 14 }}>
               <input
@@ -457,7 +544,7 @@ export default function FieldWorkspacePage() {
             <div role="status" style={{ margin: '8px 0 14px', color: 'var(--text-muted)', fontSize: 13 }}>
               Completed {completedQuestions} / {surveyQuestions.length} questions. Answer or skip each question to submit.
             </div>
-            <button type="submit" className="btn btn-primary" disabled={submitting || !allQuestionsComplete}>
+            <button type="submit" className="btn btn-primary" disabled={submitting || !allQuestionsComplete || activeSession?.status !== 'active'}>
               {submitting ? 'Submitting...' : isOnline ? 'Submit Field Response' : 'Save Offline to Queue'}
             </button>
           </form>

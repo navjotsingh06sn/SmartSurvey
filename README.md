@@ -42,7 +42,7 @@ A full-stack, production-oriented Smart Survey and Live Field Survey Management 
    FRONTEND_URL=http://localhost:5173
    CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
    ```
-   Configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`, and `SMTP_USE_TLS` in `backend/.env`. The app sends verification OTPs and other transactional email through your SMTP provider; without SMTP configured, development mode logs the OTP for local testing.
+   Configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`, and `SMTP_USE_TLS` in `backend/.env` for SMTP. To use Brevo's HTTPS API, set `EMAIL_PROVIDER=brevo`, `BREVO_API_KEY`, and `BREVO_SENDER_EMAIL` to a sender verified in Brevo. Set your own `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD`; public registration only offers Surveyor and Collaborator. Without an email provider configured, development mode logs the OTP for local testing.
 3. Install dependencies and apply Alembic migrations:
    ```powershell
    cd backend
@@ -68,8 +68,8 @@ A full-stack, production-oriented Smart Survey and Live Field Survey Management 
    npm run dev
    ```
 2. Open `http://localhost:5173`.
-   - Register the first user with role **Admin** to initialize the system.
-   - Subsequent **Surveyor** and **Collaborator** registrations require email verification and Admin approval under **Users & Approvals**.
+   - Create the initial Admin with `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` using `python -m app.utils.seed_admin`.
+   - Public **Surveyor** and **Collaborator** registrations require email verification and Admin approval under **Users & Approvals**.
 
 ---
 
@@ -86,8 +86,16 @@ npm run build
 ## Production Deployment Notes
 
 - Set `ENVIRONMENT=production`, `DEBUG=false`, and a strong random `SECRET_KEY` in `backend/.env`.
-- On Render, set `DATABASE_URL` on the **backend Web Service** to the hosted PostgreSQL connection string (for example, the pooled Neon URL). Keep `sslmode=require` in the URL. Do not use the local `localhost:5432` development URL.
+- On Render, set `DATABASE_URL` on the **backend Web Service** to a hosted PostgreSQL connection string. Keep `sslmode=require` in the URL when your provider requires it. Do not use the local `localhost:5432` development URL.
 - Set the backend service's pre-deploy command to `alembic upgrade head` so the existing Alembic migrations are applied to the configured database before the new release starts. Set the service root directory to `backend` if its commands run from that folder.
 - Set `ENVIRONMENT=production` and `DEBUG=false` in the Render backend environment. Production startup rejects a local database URL rather than serving login and session requests that will fail with HTTP 500.
+- Render's Free web service plan blocks outbound SMTP on ports 465 and 587. Use `EMAIL_PROVIDER=brevo`, `BREVO_API_KEY`, and a verified `BREVO_SENDER_EMAIL` to send mail over HTTPS on Free, or retain SMTP on a plan that permits outbound SMTP. The backend accepts both `SMTP_USER` and the legacy `SMTP_USERNAME` variable name.
 - Run FastAPI behind a reverse proxy (e.g., Nginx/Caddy) with HTTPS/WSS enabled so Browser Geolocation, Service Workers, and `wss://` WebSockets operate securely.
 - Serve `frontend/dist/` via your reverse proxy or static host and proxy `/api/*` and `/uploads/*` to Uvicorn (`uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 4`).
+
+## Live Surveyor Tracking
+
+- A surveyor starts an assigned field session from the Field Survey Workspace. The browser asks for location permission and records GPS only while the session is active and the page is open. Pause and resume keep the same server-side session and route; ending the session stores its end location when the GPS fix is reliable.
+- Admins can view live locations, session status, distance, duration, start/end points, and saved route history from **Live Field Map**. GPS routes are drawn over OpenStreetMap; ordinary browser GPS may drift and is not guaranteed to snap exactly to a road.
+- Tracking requires a secure origin (HTTPS, or localhost for development). Mobile browsers may suspend location when the page is backgrounded, the device is locked, or the browser is closed; background tracking is not guaranteed.
+- The `20261204_live_routes` Alembic migration adds pause state, survey association, distance totals, and the single-open-session constraint. Apply migrations before deploying the updated backend.

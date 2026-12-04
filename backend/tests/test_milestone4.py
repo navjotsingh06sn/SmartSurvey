@@ -1,6 +1,8 @@
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.core.config import settings
+import pytest
 from app.services.pdf_service import generate_survey_pdf_bytes
 
 
@@ -37,12 +39,14 @@ def test_reportlab_pdf_generation():
 
 def test_milestone4_analytics_and_pdf_endpoint():
     client = TestClient(app)
+    if not settings.SEED_ADMIN_EMAIL or not settings.SEED_ADMIN_PASSWORD:
+        pytest.skip("Set SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD for database integration tests")
     login_res = client.post(
         "/api/v1/auth/login",
-        json={"email": "admin@example.com", "password": "AdminPassword123!"},
+        json={"email": settings.SEED_ADMIN_EMAIL, "password": settings.SEED_ADMIN_PASSWORD},
     )
     if login_res.status_code != 200:
-        return
+        pytest.skip("Configured seed Admin is not available in the integration database")
 
     admin_headers = {"Authorization": f"Bearer {login_res.json()['access_token']}"}
     overview = client.get("/api/v1/analytics/overview", headers=admin_headers)

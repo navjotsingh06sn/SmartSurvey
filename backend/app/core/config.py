@@ -1,6 +1,6 @@
 from functools import lru_cache
 from typing import List
-from pydantic import model_validator
+from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 
@@ -35,10 +35,18 @@ class Settings(BaseSettings):
 
     SMTP_HOST: str = ""
     SMTP_PORT: int = 587
-    SMTP_USER: str = ""
+    SMTP_USER: str = Field(
+        default="",
+        validation_alias=AliasChoices("SMTP_USER", "SMTP_USERNAME"),
+    )
     SMTP_PASSWORD: str = ""
     SMTP_FROM_EMAIL: str = ""
     SMTP_USE_TLS: bool = True
+
+    EMAIL_PROVIDER: str = "smtp"
+    BREVO_API_KEY: str = ""
+    BREVO_SENDER_EMAIL: str = ""
+    BREVO_SENDER_NAME: str = "SmartSurvey"
 
     UPLOAD_DIR: str = "uploads"
 
@@ -50,6 +58,8 @@ class Settings(BaseSettings):
     def validate_jwt_configuration(self):
         if self.ALGORITHM != "HS256":
             raise ValueError("ALGORITHM must be HS256 when using SECRET_KEY signing")
+        if self.EMAIL_PROVIDER.strip().lower() not in {"smtp", "brevo"}:
+            raise ValueError("EMAIL_PROVIDER must be either 'smtp' or 'brevo'")
         if self.ENVIRONMENT.strip().lower() in {"production", "prod"}:
             using_default_key = self.SECRET_KEY == "dev-secret-key-change-in-production-32-chars-min"
             if using_default_key or len(self.SECRET_KEY) < 32:
@@ -69,6 +79,20 @@ class Settings(BaseSettings):
     @property
     def smtp_configured(self) -> bool:
         return bool(self.SMTP_HOST.strip() and self.SMTP_FROM_EMAIL.strip())
+
+    @property
+    def brevo_configured(self) -> bool:
+        return bool(self.BREVO_API_KEY.strip() and self.brevo_sender_email)
+
+    @property
+    def brevo_sender_email(self) -> str:
+        return self.BREVO_SENDER_EMAIL.strip() or self.SMTP_FROM_EMAIL.strip()
+
+    @property
+    def email_configured(self) -> bool:
+        if self.EMAIL_PROVIDER.strip().lower() == "brevo":
+            return self.brevo_configured
+        return self.smtp_configured
 
 
 @lru_cache

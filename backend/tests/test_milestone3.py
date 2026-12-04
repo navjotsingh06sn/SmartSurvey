@@ -1,5 +1,7 @@
 from fastapi.testclient import TestClient
 from app.main import app
+from app.core.config import settings
+import pytest
 
 
 def test_milestone3_live_field_management():
@@ -8,12 +10,14 @@ def test_milestone3_live_field_management():
     Requires DATABASE_URL to point to a migrated PostgreSQL database.
     """
     client = TestClient(app)
+    if not settings.SEED_ADMIN_EMAIL or not settings.SEED_ADMIN_PASSWORD:
+        pytest.skip("Set SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD for database integration tests")
     login_res = client.post(
         "/api/v1/auth/login",
-        json={"email": "admin@example.com", "password": "AdminPassword123!"},
+        json={"email": settings.SEED_ADMIN_EMAIL, "password": settings.SEED_ADMIN_PASSWORD},
     )
     if login_res.status_code != 200:
-        return
+        pytest.skip("Configured seed Admin is not available in the integration database")
 
     admin_headers = {"Authorization": f"Bearer {login_res.json()['access_token']}"}
 

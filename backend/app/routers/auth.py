@@ -73,20 +73,18 @@ def register(
             detail="An account with this email already exists",
         )
 
-    has_any_user = db.query(User.id).first() is not None
-    if payload.role == UserRole.ADMIN and has_any_user:
+    if payload.role == UserRole.ADMIN:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Admin accounts cannot be self-registered once the system is initialized",
+            detail="Admin accounts cannot be created through public registration. Contact an administrator.",
         )
 
-    is_first_admin = payload.role == UserRole.ADMIN and not has_any_user
     user = User(
         email=email,
         password_hash=hash_password(payload.password),
         role=payload.role,
         is_email_verified=False,
-        is_approved=is_first_admin,
+        is_approved=False,
         is_active=True,
     )
     db.add(user)
@@ -116,7 +114,7 @@ def register(
         entity_type="user",
         entity_id=str(user.id),
         user_id=user.id,
-        details={"role": user.role.value, "auto_approved": is_first_admin},
+        details={"role": user.role.value, "auto_approved": False},
         ip_address=request.client.host if request.client else None,
     )
     db.commit()
@@ -124,32 +122,28 @@ def register(
 
     email_sent = send_verification_email(user.email, otp)
 
-    approval_note = (
-        "Your account is ready after email verification."
-        if is_first_admin
-        else "After verifying your email, an administrator must approve your account before login."
-    )
-    verification_email_sent = email_sent and settings.smtp_configured
+    approval_note = "After verifying your email, an administrator must approve your account before login."
+    verification_email_sent = email_sent and settings.email_configured
     if verification_email_sent:
         registration_message = (
             f"Registration successful. Enter the 6-digit verification code sent to {user.email}. "
             f"The code expires in 10 minutes. {approval_note}"
         )
-    elif settings.ENVIRONMENT == "development" and not settings.smtp_configured:
+    elif settings.ENVIRONMENT == "development" and not settings.email_configured:
         registration_message = (
-            "Registration successful. SMTP is not configured, so use the development code shown below "
+            "Registration successful. Email delivery is not configured, so use the development code shown below "
             f"to verify {user.email}. {approval_note}"
         )
     else:
         registration_message = (
             "Your account was created, but the verification email could not be sent. "
-            "Check the SMTP configuration and request a new code afterward."
+            "Check the configured email provider and request a new code afterward."
         )
     return RegisterResponse(
         message=registration_message,
         user=UserRead.model_validate(user),
-        verification_otp_dev=otp if settings.ENVIRONMENT == "development" and not settings.smtp_configured else None,
-        verification_token_dev=otp if settings.ENVIRONMENT == "development" and not settings.smtp_configured else None,
+        verification_otp_dev=otp if settings.ENVIRONMENT == "development" and not settings.email_configured else None,
+        verification_token_dev=otp if settings.ENVIRONMENT == "development" and not settings.email_configured else None,
         verification_email_sent=verification_email_sent,
     )
 
@@ -269,7 +263,7 @@ def resend_verification(
         message=(
             "If your account exists and is unverified, a new verification code has been sent. Check your email and spam folder."
             if user and not user.is_email_verified and email_sent
-            else "Email delivery failed. Use the development code below to verify, or contact the administrator to fix SMTP."
+            else "Email delivery failed. Use the development code below to verify, or contact the administrator to check the email provider configuration."
             if user and not user.is_email_verified and settings.ENVIRONMENT == "development"
             else "If your account exists and is unverified, a verification code will be sent when email delivery is available."
         ),
@@ -433,7 +427,7 @@ def forgot_password(
         )
         db.commit()
         send_password_reset_email(user.email, raw_token)
-        if settings.ENVIRONMENT == "development" and not settings.smtp_configured:
+        if settings.ENVIRONMENT == "development" and not settings.email_configured:
             dev_token = raw_token
 
     return MessageResponse(

@@ -1,4 +1,5 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import math
 from typing import Dict, List, Set
 import uuid
 
@@ -54,6 +55,32 @@ class TrackingConnectionManager:
 tracking_manager = TrackingConnectionManager()
 
 
+def distance_between_coordinates(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Return great-circle distance in meters between two GPS points."""
+    earth_radius_m = 6_371_000
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    delta_phi = math.radians(lat2 - lat1)
+    delta_lambda = math.radians(lon2 - lon1)
+    value = (
+        math.sin(delta_phi / 2) ** 2
+        + math.cos(phi1) * math.cos(phi2) * math.sin(delta_lambda / 2) ** 2
+    )
+    return earth_radius_m * 2 * math.asin(math.sqrt(min(1.0, value)))
+
+
+def should_store_route_point(previous_point, latitude: float, longitude: float, now: datetime) -> tuple[bool, float]:
+    if previous_point is None:
+        return True, 0.0
+    meters = distance_between_coordinates(
+        previous_point.latitude,
+        previous_point.longitude,
+        latitude,
+        longitude,
+    )
+    elapsed_seconds = max(0.0, (now - previous_point.recorded_at).total_seconds())
+    return meters >= 5 and elapsed_seconds >= 5, meters
+
+
 def _upsert_gps_location(
     db: Session,
     *,
@@ -64,6 +91,7 @@ def _upsert_gps_location(
     accuracy_meters: float | None = None,
     speed: float | None = None,
     heading: float | None = None,
+    captured_at: datetime | None = None,
 ) -> dict:
     session = (
         db.query(FieldSession)
@@ -79,8 +107,28 @@ def _upsert_gps_location(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="GPS tracking is only permitted during an active field session",
         )
+    if accuracy_meters is not None and accuracy_meters > 100:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="GPS accuracy is too low to save this route point",
+        )
 
-    now = datetime.now(timezone.utc)
+    received_at = datetime.now(timezone.utc)
+    now = captured_at or received_at
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    # Keep client capture time for offline retries, while rejecting impossible timestamps.
+    if now < session.started_at or now > received_at.replace(microsecond=0) + timedelta(minutes=2):
+        now = received_at
+    previous_point = (
+        db.query(GpsLocationHistory)
+        .filter(GpsLocationHistory.field_session_id == session.id)
+        .order_by(GpsLocationHistory.recorded_at.desc(), GpsLocationHistory.id.desc())
+        .first()
+    )
+    # Keep meaningful route movement while ignoring GPS jitter and rapid duplicate fixes.
+    should_store_point, segment_distance = should_store_route_point(previous_point, latitude, longitude, now)
+
     loc = db.query(GpsLocation).filter(GpsLocation.surveyor_id == surveyor.id).first()
     if not loc:
         loc = GpsLocation(
@@ -105,16 +153,20 @@ def _upsert_gps_location(
         loc.is_tracking = True
         loc.recorded_at = now
 
-    db.add(
-        GpsLocationHistory(
-            surveyor_id=surveyor.id,
-            field_session_id=session.id,
-            latitude=latitude,
-            longitude=longitude,
-            accuracy_meters=accuracy_meters,
-            recorded_at=now,
+    if should_store_point:
+        db.add(
+            GpsLocationHistory(
+                surveyor_id=surveyor.id,
+                field_session_id=session.id,
+                latitude=latitude,
+                longitude=longitude,
+                accuracy_meters=accuracy_meters,
+                recorded_at=now,
+            )
         )
-    )
+        if previous_point:
+            session.total_distance_meters = (session.total_distance_meters or 0) + segment_distance
+    session.updated_at = now
     db.commit()
 
     return {
@@ -128,6 +180,8 @@ def _upsert_gps_location(
         "accuracy_meters": accuracy_meters,
         "is_tracking": True,
         "recorded_at": now.isoformat(),
+        "accepted": should_store_point,
+        "total_distance_meters": session.total_distance_meters or 0,
     }
 
 
@@ -185,6 +239,7 @@ async def websocket_live_tracking(websocket: WebSocket, token: str = Query(...))
                         accuracy_meters=data.get("accuracy_meters"),
                         speed=data.get("speed"),
                         heading=data.get("heading"),
+                        captured_at=datetime.fromisoformat(data["captured_at"]) if data.get("captured_at") else None,
                     )
                     await tracking_manager.broadcast_to_watchers(event)
                 except HTTPException as exc:
@@ -212,6 +267,7 @@ async def post_gps_location(
         accuracy_meters=payload.accuracy_meters,
         speed=payload.speed,
         heading=payload.heading,
+        captured_at=payload.captured_at,
     )
     await tracking_manager.broadcast_to_watchers(event)
     return event
@@ -253,8 +309,14 @@ def get_session_location_history(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> List[LocationHistoryPointRead]:
-    if not _can_view_live_map(db, current_user) and current_user.role != UserRole.SURVEYOR:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    session = db.query(FieldSession).filter(FieldSession.id == session_id).first()
+    if not session:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Field session not found")
+    if current_user.role == UserRole.SURVEYOR:
+        if session.surveyor_id != current_user.id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    elif not _can_view_live_map(db, current_user):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Live map permission required")
 
     points = (
         db.query(GpsLocationHistory)

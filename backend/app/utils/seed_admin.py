@@ -9,7 +9,7 @@ logger = logging.getLogger("smart_survey.seed")
 
 
 def seed_admin_from_env() -> None:
-    """Create the initial example admin user from .env if configured and not yet present."""
+    """Create the configured initial Admin account if it does not already exist."""
     email = settings.SEED_ADMIN_EMAIL.strip().lower()
     password = settings.SEED_ADMIN_PASSWORD
     if not email or not password:

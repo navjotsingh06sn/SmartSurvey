@@ -1,5 +1,8 @@
 from fastapi.testclient import TestClient
+import pytest
 from app.main import app
+from app.core.config import settings
+from app.db.session import get_db
 
 
 def test_health_check():
@@ -9,6 +12,37 @@ def test_health_check():
     assert res.json()["status"] == "ok"
 
 
+def test_admin_role_is_rejected_by_public_registration():
+    class EmptyQuery:
+        def filter(self, *_args, **_kwargs):
+            return self
+
+        def first(self):
+            return None
+
+    class EmptyDb:
+        def query(self, *_args, **_kwargs):
+            return EmptyQuery()
+
+    db = EmptyDb()
+    app.dependency_overrides[get_db] = lambda: db
+    try:
+        response = TestClient(app).post(
+            "/api/v1/auth/register",
+            json={
+                "email": "blocked-admin-test@example.com",
+                "password": "TestPassword123!",
+                "full_name": "Blocked Admin",
+                "role": "admin",
+            },
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 403
+    assert "cannot be created through public registration" in response.json()["detail"]
+
+
 def test_full_milestone1_flow():
     """
     End-to-end Milestone 1 test against the configured PostgreSQL database.
@@ -16,33 +50,16 @@ def test_full_milestone1_flow():
     """
     client = TestClient(app)
 
-    # 1. Register first admin
-    admin_res = client.post(
-        "/api/v1/auth/register",
-        json={
-            "email": "admin@example.com",
-            "password": "AdminPassword123!",
-            "full_name": "Test Admin",
-            "role": "admin",
-        },
-    )
-    if admin_res.status_code == 409:
-        # DB already seeded from prior run; skip destructive assumptions
-        return
+    if not settings.SEED_ADMIN_EMAIL or not settings.SEED_ADMIN_PASSWORD:
+        pytest.skip("Set SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD for database integration tests")
 
-    assert admin_res.status_code == 201, admin_res.text
-    admin_token = admin_res.json()["verification_token_dev"]
-    assert admin_token
-
-    # 2. Verify admin email
-    verify_res = client.post("/api/v1/auth/verify-email", json={"token": admin_token})
-    assert verify_res.status_code == 200
-
-    # 3. Login as admin
+    # Use the Admin configured for this environment; never assume demo credentials.
     login_res = client.post(
         "/api/v1/auth/login",
-        json={"email": "admin@example.com", "password": "AdminPassword123!"},
+        json={"email": settings.SEED_ADMIN_EMAIL, "password": settings.SEED_ADMIN_PASSWORD},
     )
+    if login_res.status_code != 200:
+        pytest.skip("Configured seed Admin is not available in the integration database")
     assert login_res.status_code == 200, login_res.text
     admin_jwt = login_res.json()["access_token"]
     admin_headers = {"Authorization": f"Bearer {admin_jwt}"}

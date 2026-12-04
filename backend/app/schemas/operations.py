@@ -59,12 +59,14 @@ class FieldSessionStart(BaseModel):
     assignment_id: uuid.UUID
     latitude: Optional[float] = Field(default=None, ge=-90, le=90)
     longitude: Optional[float] = Field(default=None, ge=-180, le=180)
+    accuracy_meters: Optional[float] = Field(default=None, ge=0, le=100)
     notes: Optional[str] = Field(default=None, max_length=1000)
 
 
 class FieldSessionEnd(BaseModel):
     latitude: Optional[float] = Field(default=None, ge=-90, le=90)
     longitude: Optional[float] = Field(default=None, ge=-180, le=180)
+    accuracy_meters: Optional[float] = Field(default=None, ge=0)
     notes: Optional[str] = Field(default=None, max_length=1000)
 
 
@@ -73,14 +75,20 @@ class FieldSessionRead(BaseModel):
 
     id: uuid.UUID
     surveyor_id: uuid.UUID
+    survey_id: Optional[uuid.UUID] = None
     assignment_id: Optional[uuid.UUID] = None
     status: FieldSessionStatus
     started_at: datetime
     ended_at: Optional[datetime] = None
+    paused_at: Optional[datetime] = None
+    resumed_at: Optional[datetime] = None
     start_latitude: Optional[float] = None
     start_longitude: Optional[float] = None
     end_latitude: Optional[float] = None
     end_longitude: Optional[float] = None
+    total_distance_meters: float = 0
+    duration_seconds: int = 0
+    updated_at: Optional[datetime] = None
     notes: Optional[str] = None
     surveyor_name: Optional[str] = None
     assignment_title: Optional[str] = None

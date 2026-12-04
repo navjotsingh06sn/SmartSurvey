@@ -7,14 +7,17 @@ from sqlalchemy.orm import Session
 
 from app.db.session import SessionLocal
 from app.main import app
+from app.core.config import settings
 from app.models.operations import FieldSession, SurveyAssignment, SurveyResponse
 
 
 def test_surveyor_submissions_stay_in_their_survey_and_workbook_sheet():
+    if not settings.SEED_ADMIN_EMAIL or not settings.SEED_ADMIN_PASSWORD:
+        pytest.skip("Set SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD for database integration tests")
     client = TestClient(app)
     admin_login = client.post(
         "/api/v1/auth/login",
-        json={"email": "admin@example.com", "password": "AdminPassword123!"},
+        json={"email": settings.SEED_ADMIN_EMAIL, "password": settings.SEED_ADMIN_PASSWORD},
     )
     if admin_login.status_code != 200:
         pytest.skip("The local integration database has no seeded admin account")

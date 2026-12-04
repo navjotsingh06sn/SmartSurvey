@@ -4,13 +4,48 @@ import smtplib
 import ssl
 from typing import Optional
 
+import httpx
+
 from app.core.config import settings
 
 logger = logging.getLogger("smart_survey.email")
 
 
 def send_email(to_email: str, subject: str, body_text: str) -> bool:
-    """Send a transactional message through the configured SMTP server."""
+    """Send a transactional message through the selected email provider."""
+    if settings.EMAIL_PROVIDER.strip().lower() == "brevo":
+        if not settings.brevo_configured:
+            if settings.ENVIRONMENT == "development":
+                logger.info("[DEV EMAIL] To: %s | Subject: %s | Body:\n%s", to_email, subject, body_text)
+                return True
+            logger.error("Brevo email API is not configured; email to %s was not sent", to_email)
+            return False
+
+        try:
+            response = httpx.post(
+                "https://api.brevo.com/v3/smtp/email",
+                headers={
+                    "accept": "application/json",
+                    "api-key": settings.BREVO_API_KEY,
+                    "content-type": "application/json",
+                },
+                json={
+                    "sender": {
+                        "email": settings.brevo_sender_email,
+                        "name": settings.BREVO_SENDER_NAME.strip() or settings.APP_NAME,
+                    },
+                    "to": [{"email": to_email}],
+                    "subject": subject,
+                    "textContent": body_text,
+                },
+                timeout=15,
+            )
+            response.raise_for_status()
+            return True
+        except httpx.HTTPError as exc:
+            logger.error("Brevo email API delivery failed for %s: %s", to_email, exc)
+            return False
+
     if not settings.smtp_configured:
         if settings.ENVIRONMENT == "development" and not settings.SMTP_HOST:
             logger.info("[DEV EMAIL] To: %s | Subject: %s | Body:\n%s", to_email, subject, body_text)
