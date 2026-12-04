@@ -51,9 +51,6 @@ class RegisterRequest(BaseModel):
 class RegisterResponse(BaseModel):
     message: str
     user: UserRead
-    verification_otp_dev: Optional[str] = None
-    # Compatibility with existing local setup scripts.
-    verification_token_dev: Optional[str] = None
     verification_email_sent: bool = True
 
 
@@ -74,17 +71,8 @@ class RefreshRequest(BaseModel):
 
 
 class VerifyEmailRequest(BaseModel):
-    email: Optional[EmailStr] = None
-    otp: Optional[str] = Field(default=None, pattern=r"^\d{6}$")
-    token: Optional[str] = None
-
-    @model_validator(mode="after")
-    def require_email_and_otp_or_legacy_token(self):
-        if self.email and self.otp:
-            return self
-        if self.token:
-            return self
-        raise ValueError("Email and 6-digit OTP are required")
+    email: EmailStr
+    otp: str = Field(pattern=r"^\d{6}$")
 
 
 class ResendVerificationRequest(BaseModel):
@@ -96,8 +84,16 @@ class ForgotPasswordRequest(BaseModel):
 
 
 class ResetPasswordRequest(BaseModel):
-    token: str
+    email: Optional[EmailStr] = None
+    otp: Optional[str] = Field(default=None, pattern=r"^\d{6}$")
+    token: Optional[str] = None
     new_password: str = Field(min_length=8, max_length=128)
+
+    @model_validator(mode="after")
+    def require_email_otp_or_legacy_token(self):
+        if (self.email and self.otp) or self.token:
+            return self
+        raise ValueError("Email and 6-digit code are required")
 
 
 class ChangePasswordRequest(BaseModel):
@@ -114,5 +110,3 @@ class AdminUserUpdateRequest(BaseModel):
 
 class MessageResponse(BaseModel):
     message: str
-    dev_token: Optional[str] = None
-    dev_otp: Optional[str] = None

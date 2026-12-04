@@ -103,7 +103,7 @@ def list_users(
 
 
 @router.post("/{user_id}/approve", response_model=UserRead)
-def approve_user(
+async def approve_user(
     user_id: uuid.UUID,
     admin_user: User = Depends(require_roles(UserRole.ADMIN)),
     db: Session = Depends(get_db),
@@ -133,7 +133,7 @@ def approve_user(
     )
     db.commit()
     db.refresh(user)
-    send_approval_email(user.email)
+    await send_approval_email(user.email)
     return UserRead.model_validate(user)
 
 

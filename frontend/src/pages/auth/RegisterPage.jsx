@@ -19,7 +19,6 @@ export default function RegisterPage() {
   });
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
-  const [devToken, setDevToken] = useState('');
   const [emailSent, setEmailSent] = useState(true);
   const [hint, setHint] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -32,16 +31,11 @@ export default function RegisterPage() {
     e.preventDefault();
     setError('');
     setSuccess('');
-    setDevToken('');
     setSubmitting(true);
     try {
       const res = await register(form);
       setSuccess(res.message);
       setEmailSent(res.verification_email_sent !== false);
-      const developmentOtp = import.meta.env.DEV
-        ? (res.verification_otp_dev || res.verification_token_dev)
-        : '';
-      if (developmentOtp) setDevToken(developmentOtp);
     } catch (err) {
       if ([502, 503].includes(err.response?.status)) {
         navigate(`/verify-email?email=${encodeURIComponent(form.email)}&delivery=failed`);
@@ -64,13 +58,8 @@ export default function RegisterPage() {
 
         {error && <div className="alert alert-error">{error}</div>}
         {success && (
-          <div className={`alert ${devToken ? 'alert-info' : emailSent ? 'alert-success' : 'alert-error'}`}>
+          <div className={`alert ${emailSent ? 'alert-success' : 'alert-error'}`}>
             <div>{success}</div>
-            {import.meta.env.DEV && devToken && (
-              <div style={{ marginTop: 8, fontSize: 13 }}>
-                Development verification code: <strong>{devToken}</strong>
-              </div>
-            )}
             <div style={{ marginTop: 8, fontSize: 13 }}>
               <Link to={`/verify-email?email=${encodeURIComponent(form.email)}`}>
                 Enter your verification code

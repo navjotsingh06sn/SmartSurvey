@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import asyncio
 from types import SimpleNamespace
 import uuid
 
@@ -131,7 +132,6 @@ def production_email_settings():
         ENVIRONMENT="production",
         SECRET_KEY="s" * 48,
         DATABASE_URL="postgresql+psycopg://user:pass@db.example.com/survey",
-        EMAIL_PROVIDER="brevo",
         BREVO_API_KEY="test-api-key",
         BREVO_SENDER_EMAIL="verified@example.com",
     )
@@ -142,14 +142,13 @@ def test_resend_sends_new_otp_then_invalidates_previous(monkeypatch):
     previous.created_at = datetime.now(timezone.utc) - timedelta(minutes=2)
     sent = {}
     monkeypatch.setattr(auth_router, "settings", production_email_settings())
-    def capture_delivery(_email, otp):
+    async def capture_delivery(_email, otp):
         sent["otp"] = otp
         return True
     monkeypatch.setattr(auth_router, "send_verification_email", capture_delivery)
 
-    result = auth_router.resend_verification(ResendVerificationRequest(email=email), db)
+    result = asyncio.run(auth_router.resend_verification(ResendVerificationRequest(email=email), db))
 
-    assert result.dev_otp is None
     assert previous.revoked_at is not None
     assert db.commits == 1
     new_token = next(item for item in db.added if isinstance(item, AuthToken))
@@ -162,10 +161,12 @@ def test_failed_resend_preserves_previous_code_and_records_rate_attempt(monkeypa
     email, _user, previous, db = make_verification_db()
     previous.created_at = datetime.now(timezone.utc) - timedelta(minutes=2)
     monkeypatch.setattr(auth_router, "settings", production_email_settings())
-    monkeypatch.setattr(auth_router, "send_verification_email", lambda *_args: False)
+    async def fail_delivery(*_args):
+        return False
+    monkeypatch.setattr(auth_router, "send_verification_email", fail_delivery)
 
     with pytest.raises(HTTPException) as error:
-        auth_router.resend_verification(ResendVerificationRequest(email=email), db)
+        asyncio.run(auth_router.resend_verification(ResendVerificationRequest(email=email), db))
 
     assert error.value.status_code == 502
     assert previous.revoked_at is None
@@ -180,7 +181,7 @@ def test_resend_enforces_one_minute_cooldown(monkeypatch):
     monkeypatch.setattr(auth_router, "send_verification_email", lambda *_args: pytest.fail("must not send during cooldown"))
 
     with pytest.raises(HTTPException) as error:
-        auth_router.resend_verification(ResendVerificationRequest(email=email), db)
+        asyncio.run(auth_router.resend_verification(ResendVerificationRequest(email=email), db))
 
     assert error.value.status_code == 429
     assert error.value.headers["Retry-After"]
@@ -193,7 +194,7 @@ def test_resend_enforces_hourly_limit(monkeypatch):
     monkeypatch.setattr(auth_router, "send_verification_email", lambda *_args: pytest.fail("must not send after hourly limit"))
 
     with pytest.raises(HTTPException) as error:
-        auth_router.resend_verification(ResendVerificationRequest(email=email), db)
+        asyncio.run(auth_router.resend_verification(ResendVerificationRequest(email=email), db))
 
     assert error.value.status_code == 429
     assert error.value.headers["Retry-After"] == "3600"

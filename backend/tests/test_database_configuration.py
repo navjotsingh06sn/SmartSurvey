@@ -33,5 +33,7 @@ def test_production_accepts_hosted_database_url():
         ENVIRONMENT="production",
         SECRET_KEY="s" * 48,
         DATABASE_URL="postgresql://user:pass@db.example.com/survey?sslmode=require",
+        BREVO_API_KEY="test-api-key",
+        BREVO_SENDER_EMAIL="verified@example.com",
     )
     assert settings.DATABASE_URL.startswith("postgresql://")

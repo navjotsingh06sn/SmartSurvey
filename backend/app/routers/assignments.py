@@ -51,7 +51,7 @@ def _to_assignment_read(db: Session, a: SurveyAssignment) -> AssignmentRead:
 
 
 @router.post("", response_model=AssignmentRead, status_code=status.HTTP_201_CREATED)
-def create_assignment(
+async def create_assignment(
     payload: AssignmentCreate,
     admin_user: User = Depends(require_roles(UserRole.ADMIN)),
     db: Session = Depends(get_db),
@@ -111,7 +111,7 @@ def create_assignment(
         link_url="/field",
     )
     db.commit()
-    send_assignment_email(
+    await send_assignment_email(
         surveyor.email,
         survey_title=survey.title,
         assigned_area=payload.assigned_area,

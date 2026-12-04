@@ -11,7 +11,6 @@ export default function VerifyEmailPage() {
   const [message, setMessage] = useState(deliveryFailed
     ? 'Your account was created, but the verification email could not be delivered. You can safely retry by requesting a new code below.'
     : '');
-  const [devCode, setDevCode] = useState('');
 
   const verify = async (e) => {
     e?.preventDefault();
@@ -33,11 +32,6 @@ export default function VerifyEmailPage() {
       const { data } = await api.post(API_ENDPOINTS.auth.resendVerification, { email });
       setMessage(data.message);
       setStatus('resent');
-      const developmentOtp = import.meta.env.DEV ? (data.dev_otp || data.dev_token) : '';
-      if (developmentOtp) {
-        setOtp(developmentOtp);
-        setDevCode(developmentOtp);
-      }
     } catch (err) {
       setStatus('error');
       setMessage(err.response?.data?.detail || 'Could not resend the verification code.');
@@ -57,8 +51,7 @@ export default function VerifyEmailPage() {
           <p className="auth-subtitle">Enter the 6-digit code sent to your email address. It expires in 10 minutes.</p>
         </div>
 
-        {message && <div className={`alert ${status === 'success' ? 'alert-success' : status === 'error' ? 'alert-error' : 'alert-info'}`}>{message}</div>}
-        {import.meta.env.DEV && devCode && <div className="alert alert-info">Development verification code: <strong>{devCode}</strong></div>}
+        {message && <div className={`alert ${status === 'success' || status === 'resent' ? 'alert-success' : status === 'error' ? 'alert-error' : 'alert-info'}`}>{message}</div>}
 
         {status !== 'success' && (
           <form onSubmit={verify}>

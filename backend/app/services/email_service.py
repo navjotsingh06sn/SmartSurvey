@@ -1,9 +1,6 @@
 from datetime import datetime, timezone
-from email.message import EmailMessage
 from html import escape
 import logging
-import smtplib
-import ssl
 from typing import Optional
 
 import httpx
@@ -34,113 +31,85 @@ def _provider_error_category(status_code: int) -> str:
     return "provider_rejected_request"
 
 
-def send_email(to_email: str, subject: str, body_text: str, body_html: Optional[str] = None) -> bool:
-    """Send a transactional message using only the explicitly selected provider."""
-    provider = settings.EMAIL_PROVIDER.strip().lower()
+def _safe_provider_error_code(response: httpx.Response) -> str:
+    try:
+        value = response.json().get("code", "")
+    except (ValueError, AttributeError, TypeError):
+        return "unavailable"
+    if not isinstance(value, str):
+        return "unavailable"
+    safe_value = "".join(char for char in value if char.isalnum() or char in "_.-")[:80]
+    return safe_value or "unavailable"
+
+
+async def send_email(to_email: str, subject: str, body_text: str, body_html: Optional[str] = None) -> bool:
+    """Send a transactional message only through Brevo's HTTPS API."""
+    provider = "brevo"
     recipient = _mask_email(to_email)
     attempted_at = datetime.now(timezone.utc).isoformat()
     logger.info("email_delivery_attempt provider=%s recipient=%s at=%s", provider, recipient, attempted_at)
 
-    if provider == "brevo":
-        if not settings.brevo_configured:
-            if settings.is_development:
-                logger.info("email_delivery_simulated provider=brevo recipient=%s", recipient)
-                return True
-            logger.error("email_delivery_failed provider=brevo recipient=%s reason=configuration_missing", recipient)
-            return False
-        try:
-            email_payload = {
-                "sender": {
-                    "email": settings.brevo_sender_email,
-                    "name": settings.BREVO_SENDER_NAME.strip() or "Smart Survey",
-                },
-                "to": [{"email": to_email}],
-                "subject": subject,
-                "textContent": body_text,
-            }
-            if body_html:
-                email_payload["htmlContent"] = body_html
-            response = httpx.post(
+    if not settings.brevo_configured:
+        logger.error("email_delivery_failed provider=brevo recipient=%s reason=configuration_missing", recipient)
+        return False
+    try:
+        email_payload = {
+            "sender": {
+                "email": settings.brevo_sender_email,
+                "name": settings.BREVO_SENDER_NAME.strip() or "Smart Survey",
+            },
+            "to": [{"email": to_email}],
+            "subject": subject,
+            "textContent": body_text,
+        }
+        if body_html:
+            email_payload["htmlContent"] = body_html
+        async with httpx.AsyncClient(timeout=15) as client:
+            response = await client.post(
                 BREVO_EMAIL_URL,
                 headers={
                     "accept": "application/json",
-                    # Render secrets can accidentally include surrounding whitespace
-                    # when copied. Brevo treats that as a different (invalid) key.
+                    # Trim accidental copy/paste whitespace without logging the secret.
                     "api-key": settings.BREVO_API_KEY.strip(),
                     "content-type": "application/json",
                 },
                 json=email_payload,
-                timeout=15,
             )
-        except httpx.TimeoutException:
-            logger.error("email_delivery_failed provider=brevo recipient=%s reason=timeout", recipient)
-            return False
-        except httpx.RequestError as exc:
-            logger.error("email_delivery_failed provider=brevo recipient=%s reason=connection_error error_type=%s", recipient, type(exc).__name__)
-            return False
-        except Exception as exc:
-            logger.error("email_delivery_failed provider=brevo recipient=%s reason=request_error error_type=%s", recipient, type(exc).__name__)
-            return False
+    except httpx.TimeoutException:
+        logger.error("email_delivery_failed provider=brevo recipient=%s reason=timeout", recipient)
+        return False
+    except httpx.RequestError as exc:
+        logger.error("email_delivery_failed provider=brevo recipient=%s reason=connection_error error_type=%s", recipient, type(exc).__name__)
+        return False
+    except Exception as exc:
+        logger.error("email_delivery_failed provider=brevo recipient=%s reason=request_error error_type=%s", recipient, type(exc).__name__)
+        return False
 
-        status_code = getattr(response, "status_code", 201)
-        if 200 <= status_code < 300:
+    status_code = response.status_code
+    if 200 <= status_code < 300:
+        try:
+            message_id = response.json().get("messageId")
+        except (AttributeError, TypeError, ValueError):
             message_id = None
-            try:
-                message_id = response.json().get("messageId")
-            except (AttributeError, TypeError, ValueError):
-                pass
-            logger.info(
-                "email_delivery_succeeded provider=brevo recipient=%s http_status=%s message_id=%s",
-                recipient,
-                status_code,
-                message_id or "unavailable",
-            )
-            return True
-
-        logger.error(
-            "email_delivery_failed provider=brevo recipient=%s http_status=%s reason=%s",
+        logger.info(
+            "email_delivery_succeeded provider=brevo recipient=%s http_status=%s message_id=%s",
             recipient,
             status_code,
-            _provider_error_category(status_code),
+            message_id or "unavailable",
         )
-        return False
-
-    if provider != "smtp":
-        logger.error("email_delivery_failed provider=%s recipient=%s reason=unsupported_provider", provider, recipient)
-        return False
-    if not settings.smtp_configured:
-        if settings.is_development:
-            logger.info("email_delivery_simulated provider=smtp recipient=%s", recipient)
-            return True
-        logger.error("email_delivery_failed provider=smtp recipient=%s reason=configuration_missing", recipient)
-        return False
-
-    try:
-        message = EmailMessage()
-        message["Subject"] = subject
-        message["From"] = settings.SMTP_FROM_EMAIL
-        message["To"] = to_email
-        message.set_content(body_text)
-        if body_html:
-            message.add_alternative(body_html, subtype="html")
-        with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=15) as server:
-            if settings.SMTP_USE_TLS:
-                server.starttls(context=ssl.create_default_context())
-            smtp_username = settings.SMTP_USER.strip() or settings.SMTP_FROM_EMAIL.strip()
-            if settings.SMTP_USER or settings.SMTP_PASSWORD:
-                if not smtp_username or not settings.SMTP_PASSWORD:
-                    logger.error("email_delivery_failed provider=smtp recipient=%s reason=credentials_missing", recipient)
-                    return False
-                server.login(smtp_username, settings.SMTP_PASSWORD)
-            server.send_message(message)
-        logger.info("email_delivery_succeeded provider=smtp recipient=%s", recipient)
         return True
-    except (OSError, smtplib.SMTPException, ValueError) as exc:
-        logger.error("email_delivery_failed provider=smtp recipient=%s error_type=%s", recipient, type(exc).__name__)
-        return False
+
+    logger.error(
+        "email_delivery_failed provider=brevo recipient=%s http_status=%s reason=%s provider_error_code=%s",
+        recipient,
+        status_code,
+        _provider_error_category(status_code),
+        _safe_provider_error_code(response),
+    )
+    return False
 
 
-def send_verification_email(to_email: str, otp: str) -> bool:
+async def send_verification_email(to_email: str, otp: str) -> bool:
     app_name = escape("Smart Survey")
     body_text = (
         "Hello,\n\n"
@@ -172,7 +141,7 @@ def send_verification_email(to_email: str, otp: str) -> bool:
     </table>
   </body>
 </html>"""
-    return send_email(
+    return await send_email(
         to_email,
         "Verify your Smart Survey email address",
         body_text,
@@ -180,17 +149,16 @@ def send_verification_email(to_email: str, otp: str) -> bool:
     )
 
 
-def send_password_reset_email(to_email: str, token: str) -> bool:
-    reset_url = f"{settings.FRONTEND_URL}/reset-password?token={token}"
+async def send_password_reset_email(to_email: str, otp: str) -> bool:
     body = (
         f"You requested a password reset for {settings.APP_NAME}.\n\n"
-        f"Reset your password by visiting:\n{reset_url}\n\n"
-        "This link expires in 1 hour. If you did not request this, ignore this email."
+        f"Your password reset code is: {otp}\n\n"
+        "This code expires in 10 minutes. If you did not request this, ignore this email."
     )
-    return send_email(to_email, "Reset your Smart Survey password", body)
+    return await send_email(to_email, "Reset your Smart Survey password", body)
 
 
-def send_assignment_email(
+async def send_assignment_email(
     to_email: str,
     *,
     survey_title: str,
@@ -206,20 +174,20 @@ def send_assignment_email(
     if instructions:
         details.append(f"Instructions: {instructions}")
     details.append(f"Open your field workspace: {settings.FRONTEND_URL}/field")
-    return send_email(to_email, "New SmartSurvey assignment", "\n\n".join(details))
+    return await send_email(to_email, "New SmartSurvey assignment", "\n\n".join(details))
 
 
-def send_assignment_deadline_email(to_email: str, *, survey_title: str, due_date: str) -> bool:
+async def send_assignment_deadline_email(to_email: str, *, survey_title: str, due_date: str) -> bool:
     body = (
         f"The deadline for '{survey_title}' is approaching.\n\n"
         f"Deadline: {due_date}\n\n"
         f"Open your assignments: {settings.FRONTEND_URL}/assignments"
     )
-    return send_email(to_email, "SmartSurvey assignment deadline reminder", body)
+    return await send_email(to_email, "SmartSurvey assignment deadline reminder", body)
 
 
-def send_approval_email(to_email: str) -> bool:
-    return send_email(
+async def send_approval_email(to_email: str) -> bool:
+    return await send_email(
         to_email,
         "Your SmartSurvey account is approved",
         f"Your account has been approved. Sign in to continue: {settings.FRONTEND_URL}/login",

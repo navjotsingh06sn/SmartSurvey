@@ -1,11 +1,11 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import api, { API_ENDPOINTS } from '../../services/api';
 
 export default function ForgotPasswordPage() {
+  const navigate = useNavigate();
   const [email, setEmail] = useState('');
   const [message, setMessage] = useState('');
-  const [devToken, setDevToken] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -13,12 +13,11 @@ export default function ForgotPasswordPage() {
     e.preventDefault();
     setError('');
     setMessage('');
-    setDevToken('');
     setSubmitting(true);
     try {
       const { data } = await api.post(API_ENDPOINTS.auth.forgotPassword, { email });
       setMessage(data.message);
-      if (import.meta.env.DEV && data.dev_token) setDevToken(data.dev_token);
+      navigate(`/reset-password?email=${encodeURIComponent(email)}`);
     } catch (err) {
       setError(err.response?.data?.detail || 'Request failed.');
     } finally {
@@ -32,23 +31,11 @@ export default function ForgotPasswordPage() {
         <div className="auth-header">
           <div className="brand-mark">S</div>
           <h1 className="auth-title">Reset your password</h1>
-          <p className="auth-subtitle">Enter your email to receive a password reset link</p>
+          <p className="auth-subtitle">Enter your email to receive a password reset code</p>
         </div>
 
         {error && <div className="alert alert-error">{error}</div>}
-        {message && (
-          <div className="alert alert-success">
-            <div>{message}</div>
-            {import.meta.env.DEV && devToken && (
-              <div style={{ marginTop: 8, fontSize: 13 }}>
-                Dev mode:{' '}
-                <Link to={`/reset-password?token=${encodeURIComponent(devToken)}`}>
-                  Click here to reset password
-                </Link>
-              </div>
-            )}
-          </div>
-        )}
+        {message && <div className="alert alert-success">{message}</div>}
 
         <form onSubmit={handleSubmit}>
           <div className="form-group">

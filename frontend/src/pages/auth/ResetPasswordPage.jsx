@@ -6,6 +6,8 @@ import PasswordInput from '../../components/PasswordInput';
 export default function ResetPasswordPage() {
   const [searchParams] = useSearchParams();
   const [token, setToken] = useState(searchParams.get('token') || '');
+  const [email, setEmail] = useState(searchParams.get('email') || '');
+  const [otp, setOtp] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -17,7 +19,10 @@ export default function ResetPasswordPage() {
     setMessage('');
     setSubmitting(true);
     try {
-      const { data } = await api.post(API_ENDPOINTS.auth.resetPassword, { token, new_password: newPassword });
+      const payload = token
+        ? { token, new_password: newPassword }
+        : { email, otp, new_password: newPassword };
+      const { data } = await api.post(API_ENDPOINTS.auth.resetPassword, payload);
       setMessage(data.message);
     } catch (err) {
       setError(err.response?.data?.detail || 'Password reset failed.');
@@ -32,23 +37,25 @@ export default function ResetPasswordPage() {
         <div className="auth-header">
           <div className="brand-mark">S</div>
           <h1 className="auth-title">Set a new password</h1>
-          <p className="auth-subtitle">Choose a strong password for your account</p>
+          <p className="auth-subtitle">Enter the code from your email and choose a new password</p>
         </div>
 
         {error && <div className="alert alert-error">{error}</div>}
         {message && <div className="alert alert-success">{message}</div>}
 
         <form onSubmit={handleSubmit}>
-          <div className="form-group">
-            <label className="form-label" htmlFor="token">Reset Token</label>
-            <input
-              id="token"
-              className="form-control"
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
-              required
-            />
-          </div>
+          {!token && (
+            <>
+              <div className="form-group">
+                <label className="form-label" htmlFor="email">Email Address</label>
+                <input id="email" type="email" className="form-control" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required />
+              </div>
+              <div className="form-group">
+                <label className="form-label" htmlFor="otp">6-digit password reset code</label>
+                <input id="otp" className="form-control" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))} required />
+              </div>
+            </>
+          )}
           <div className="form-group">
             <label className="form-label" htmlFor="newPassword">New Password (min 8 chars)</label>
             <PasswordInput

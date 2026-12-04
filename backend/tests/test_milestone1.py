@@ -43,12 +43,26 @@ def test_admin_role_is_rejected_by_public_registration():
     assert "cannot be created through public registration" in response.json()["detail"]
 
 
-def test_full_milestone1_flow():
+def test_full_milestone1_flow(monkeypatch):
     """
     End-to-end Milestone 1 test against the configured PostgreSQL database.
     Requires DATABASE_URL to point to a migrated PostgreSQL database.
     """
     client = TestClient(app)
+
+    from app.routers import auth as auth_router, users as users_router
+
+    sent_codes = {}
+
+    async def capture_verification_email(email, otp):
+        sent_codes[email] = otp
+        return True
+
+    async def accept_notification_email(_email):
+        return True
+
+    monkeypatch.setattr(auth_router, "send_verification_email", capture_verification_email)
+    monkeypatch.setattr(users_router, "send_approval_email", accept_notification_email)
 
     if not settings.SEED_ADMIN_EMAIL or not settings.SEED_ADMIN_PASSWORD:
         pytest.skip("Set SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD for database integration tests")
@@ -76,9 +90,12 @@ def test_full_milestone1_flow():
     )
     assert surv_res.status_code == 201, surv_res.text
     surv_id = surv_res.json()["user"]["id"]
-    surv_verify_token = surv_res.json()["verification_token_dev"]
+    surv_verify_code = sent_codes["surveyor@example.com"]
 
-    assert client.post("/api/v1/auth/verify-email", json={"token": surv_verify_token}).status_code == 200
+    assert client.post(
+        "/api/v1/auth/verify-email",
+        json={"email": "surveyor@example.com", "otp": surv_verify_code},
+    ).status_code == 200
 
     # 5. Surveyor cannot login before admin approval
     blocked_login = client.post(
