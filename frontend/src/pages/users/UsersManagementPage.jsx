@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Check, UserCheck } from 'lucide-react';
+import { Trash2, UserCheck } from 'lucide-react';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import api from '../../services/api';
 
@@ -10,6 +10,8 @@ export default function UsersManagementPage() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [confirmToggle, setConfirmToggle] = useState(null);
+  const [confirmDelete, setConfirmDelete] = useState(null);
+  const [deleting, setDeleting] = useState(false);
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
@@ -52,6 +54,24 @@ export default function UsersManagementPage() {
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to update user status.');
       setConfirmToggle(null);
+    }
+  };
+
+  const handleDeleteUser = async () => {
+    if (!confirmDelete) return;
+    setDeleting(true);
+    setError('');
+    setSuccess('');
+    try {
+      await api.delete(`/users/${confirmDelete.id}`);
+      setSuccess(`Deleted ${confirmDelete.email}.`);
+      setConfirmDelete(null);
+      await loadUsers();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to delete user.');
+      setConfirmDelete(null);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -138,6 +158,15 @@ export default function UsersManagementPage() {
                         >
                           {u.is_active ? 'Deactivate' : 'Activate'}
                         </button>
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-sm"
+                          onClick={() => setConfirmDelete(u)}
+                          aria-label={`Delete ${u.email}`}
+                          title="Permanently delete this account"
+                        >
+                          <Trash2 size={14} /> Delete
+                        </button>
                       </div>
                     </td>
                   </tr>
@@ -156,6 +185,16 @@ export default function UsersManagementPage() {
         danger={confirmToggle?.is_active}
         onConfirm={handleToggleActive}
         onCancel={() => setConfirmToggle(null)}
+      />
+      <ConfirmDialog
+        open={Boolean(confirmDelete)}
+        title="Delete User Account"
+        message={`Permanently delete ${confirmDelete?.email} and their account profile? This cannot be undone. Accounts linked to existing survey records may need to be deactivated instead.`}
+        confirmLabel="Delete User"
+        danger
+        loading={deleting}
+        onConfirm={handleDeleteUser}
+        onCancel={() => setConfirmDelete(null)}
       />
     </div>
   );

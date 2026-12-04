@@ -3,6 +3,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.deps import get_current_user, require_roles
@@ -86,7 +87,8 @@ def list_users(
     admin_user: User = Depends(require_roles(UserRole.ADMIN)),
     db: Session = Depends(get_db),
 ) -> List[UserRead]:
-    query = db.query(User).options(joinedload(User.profile))
+    # Keep admin account details out of the account management list and its API response.
+    query = db.query(User).options(joinedload(User.profile)).filter(User.role != UserRole.ADMIN)
     if role is not None:
         query = query.filter(User.role == role)
     if is_approved is not None:
@@ -108,6 +110,8 @@ def approve_user(
 ) -> UserRead:
     user = db.query(User).options(joinedload(User.profile)).filter(User.id == user_id).first()
     if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    if user.role == UserRole.ADMIN:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
     user.is_approved = True
@@ -143,6 +147,8 @@ def admin_update_user(
     user = db.query(User).options(joinedload(User.profile)).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    if user.role == UserRole.ADMIN:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
     if user.id == admin_user.id and payload.is_active is False:
         raise HTTPException(
@@ -165,3 +171,34 @@ def admin_update_user(
     db.commit()
     db.refresh(user)
     return UserRead.model_validate(user)
+
+
+@router.delete("/{user_id}", response_model=MessageResponse)
+def delete_user(
+    user_id: uuid.UUID,
+    admin_user: User = Depends(require_roles(UserRole.ADMIN)),
+    db: Session = Depends(get_db),
+) -> MessageResponse:
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user or user.role == UserRole.ADMIN:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+
+    deleted_email = user.email
+    record_audit_log(
+        db,
+        action="user.delete",
+        entity_type="user",
+        entity_id=str(user.id),
+        user_id=admin_user.id,
+        details={"deleted_user_email": deleted_email, "deleted_user_role": user.role.value},
+    )
+    db.delete(user)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This account is linked to existing survey records and cannot be deleted. Deactivate it instead.",
+        ) from exc
+    return MessageResponse(message="User account deleted successfully.")
