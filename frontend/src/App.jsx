@@ -1,29 +1,31 @@
+import { lazy, Suspense } from 'react';
 import { BrowserRouter, Link, Route, Routes } from 'react-router-dom';
 import ProtectedRoute from './components/ProtectedRoute';
 import { AuthProvider } from './contexts/AuthContext';
 import { LanguageSoundProvider } from './contexts/LanguageSoundContext';
 import { ThemeProvider } from './contexts/ThemeContext';
 import AppLayout from './layouts/AppLayout';
-import AnalyticsPage from './pages/analytics/AnalyticsPage';
-import AssignmentsPage from './pages/assignments/AssignmentsPage';
-import ForgotPasswordPage from './pages/auth/ForgotPasswordPage';
-import LoginPage from './pages/auth/LoginPage';
-import RegisterPage from './pages/auth/RegisterPage';
-import ResetPasswordPage from './pages/auth/ResetPasswordPage';
-import VerifyEmailPage from './pages/auth/VerifyEmailPage';
-import DashboardPage from './pages/dashboard/DashboardPage';
-import FieldWorkspacePage from './pages/field/FieldWorkspacePage';
-import HomePage from './pages/home/HomePage';
-import NotificationsPage from './pages/notifications/NotificationsPage';
-import ProfilePage from './pages/profile/ProfilePage';
-import PublicSurveyPage from './pages/public/PublicSurveyPage';
-import SurveyBuilderPage from './pages/surveys/SurveyBuilderPage';
-import SurveysPage from './pages/surveys/SurveysPage';
-import TeamsPage from './pages/teams/TeamsPage';
-import LiveMapPage from './pages/tracking/LiveMapPage';
-import UsersManagementPage from './pages/users/UsersManagementPage';
-import ResponsesPage from './pages/responses/ResponsesPage';
-import ResponseWorkbookPage from './pages/responses/ResponseWorkbookPage';
+
+const AnalyticsPage = lazy(() => import('./pages/analytics/AnalyticsPage'));
+const AssignmentsPage = lazy(() => import('./pages/assignments/AssignmentsPage'));
+const ForgotPasswordPage = lazy(() => import('./pages/auth/ForgotPasswordPage'));
+const LoginPage = lazy(() => import('./pages/auth/LoginPage'));
+const RegisterPage = lazy(() => import('./pages/auth/RegisterPage'));
+const ResetPasswordPage = lazy(() => import('./pages/auth/ResetPasswordPage'));
+const VerifyEmailPage = lazy(() => import('./pages/auth/VerifyEmailPage'));
+const DashboardPage = lazy(() => import('./pages/dashboard/DashboardPage'));
+const FieldWorkspacePage = lazy(() => import('./pages/field/FieldWorkspacePage'));
+const HomePage = lazy(() => import('./pages/home/HomePage'));
+const NotificationsPage = lazy(() => import('./pages/notifications/NotificationsPage'));
+const ProfilePage = lazy(() => import('./pages/profile/ProfilePage'));
+const PublicSurveyPage = lazy(() => import('./pages/public/PublicSurveyPage'));
+const SurveyBuilderPage = lazy(() => import('./pages/surveys/SurveyBuilderPage'));
+const SurveysPage = lazy(() => import('./pages/surveys/SurveysPage'));
+const TeamsPage = lazy(() => import('./pages/teams/TeamsPage'));
+const LiveMapPage = lazy(() => import('./pages/tracking/LiveMapPage'));
+const UsersManagementPage = lazy(() => import('./pages/users/UsersManagementPage'));
+const ResponsesPage = lazy(() => import('./pages/responses/ResponsesPage'));
+const ResponseWorkbookPage = lazy(() => import('./pages/responses/ResponseWorkbookPage'));
 
 export default function App() {
   return (
@@ -31,7 +33,8 @@ export default function App() {
       <LanguageSoundProvider>
         <AuthProvider>
           <BrowserRouter>
-            <Routes>
+            <Suspense fallback={<main className="page-container" aria-live="polite"><div className="card">Loading page...</div></main>}>
+              <Routes>
               <Route path="/" element={<HomePage />} />
               <Route path="/login" element={<LoginPage />} />
               <Route path="/register" element={<RegisterPage />} />
@@ -116,7 +119,8 @@ export default function App() {
                   </main>
                 }
               />
-            </Routes>
+              </Routes>
+            </Suspense>
           </BrowserRouter>
         </AuthProvider>
       </LanguageSoundProvider>

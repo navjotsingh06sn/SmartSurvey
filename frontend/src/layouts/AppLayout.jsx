@@ -59,12 +59,22 @@ export default function AppLayout() {
 
   useEffect(() => {
     let active = true;
+    let requestInFlight = false;
     const fetchUnread = async () => {
+      if (
+        !active ||
+        requestInFlight ||
+        document.visibilityState !== 'visible' ||
+        location.pathname === '/notifications'
+      ) return;
+      requestInFlight = true;
       try {
         const { data } = await api.get('/notifications/unread-count');
         if (active) setUnreadCount(data.unread_count || 0);
       } catch {
         // Ignore transient polling errors
+      } finally {
+        requestInFlight = false;
       }
     };
     const handleCountChanged = (event) => {
@@ -74,7 +84,7 @@ export default function AppLayout() {
       if (document.visibilityState === 'visible') fetchUnread();
     };
     fetchUnread();
-    const timer = setInterval(fetchUnread, 10000);
+    const timer = setInterval(fetchUnread, 15000);
     window.addEventListener(NOTIFICATION_COUNT_CHANGED, handleCountChanged);
     window.addEventListener('focus', refreshWhenVisible);
     document.addEventListener('visibilitychange', refreshWhenVisible);
@@ -85,7 +95,7 @@ export default function AppLayout() {
       window.removeEventListener('focus', refreshWhenVisible);
       document.removeEventListener('visibilitychange', refreshWhenVisible);
     };
-  }, []);
+  }, [location.pathname]);
 
   useEffect(() => {
     const handleClickOutside = (e) => {

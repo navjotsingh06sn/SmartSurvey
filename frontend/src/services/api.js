@@ -19,10 +19,9 @@ export const API_ENDPOINTS = Object.freeze({
 
 const api = axios.create({
   baseURL: API_BASE_URL,
-  // Render Free can take close to a minute to wake after an idle period.
-  // Keep requests bounded so auth screens can show a retryable error instead
-  // of leaving the user stuck in a permanent loading state.
-  timeout: 65000,
+  // Keep normal page requests from blocking the UI for too long. Cold-start
+  // authentication requests receive a longer timeout in the request interceptor.
+  timeout: 30000,
   headers: {
     'Content-Type': 'application/json',
     'Cache-Control': 'no-store, no-cache, must-revalidate',
@@ -31,6 +30,10 @@ const api = axios.create({
 });
 
 api.interceptors.request.use((config) => {
+  const coldStartEndpoints = [API_ENDPOINTS.currentUser, ...Object.values(API_ENDPOINTS.auth)];
+  if (coldStartEndpoints.some((path) => config.url?.includes(path))) {
+    config.timeout = 65000;
+  }
   const token = localStorage.getItem('access_token');
   if (token) {
     config.headers = config.headers || {};

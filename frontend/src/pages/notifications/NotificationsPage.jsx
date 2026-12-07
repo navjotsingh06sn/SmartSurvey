@@ -28,9 +28,21 @@ export default function NotificationsPage() {
   }, []);
 
   useEffect(() => {
-    loadNotifications({ markAsRead: true });
-    const timer = setInterval(() => loadNotifications({ silent: true }), 10000);
-    return () => clearInterval(timer);
+    let active = true;
+    let requestInFlight = true;
+    const refreshWhenVisible = () => {
+      if (!active || requestInFlight || document.visibilityState !== 'visible') return;
+      requestInFlight = true;
+      loadNotifications({ silent: true }).finally(() => { requestInFlight = false; });
+    };
+    loadNotifications({ markAsRead: true }).finally(() => { requestInFlight = false; });
+    const timer = window.setInterval(refreshWhenVisible, 15000);
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
+    };
   }, [loadNotifications]);
 
   const markRead = async (id) => {
