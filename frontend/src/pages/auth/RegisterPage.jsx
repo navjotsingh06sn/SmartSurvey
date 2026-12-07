@@ -18,6 +18,7 @@ export default function RegisterPage() {
     organization: '',
   });
   const [error, setError] = useState('');
+  const [existingAccountEmail, setExistingAccountEmail] = useState('');
   const [success, setSuccess] = useState('');
   const [emailSent, setEmailSent] = useState(true);
   const [hint, setHint] = useState('');
@@ -30,6 +31,7 @@ export default function RegisterPage() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    setExistingAccountEmail('');
     setSuccess('');
     setSubmitting(true);
     try {
@@ -37,6 +39,7 @@ export default function RegisterPage() {
       setSuccess(res.message);
       setEmailSent(res.verification_email_sent !== false);
     } catch (err) {
+      if (err.response?.status === 409) setExistingAccountEmail(form.email);
       if ([502, 503].includes(err.response?.status)) {
         navigate(`/verify-email?email=${encodeURIComponent(form.email)}&delivery=failed`);
         return;
@@ -57,6 +60,13 @@ export default function RegisterPage() {
         </div>
 
         {error && <div className="alert alert-error">{error}</div>}
+        {existingAccountEmail && (
+          <div className="alert alert-info">
+            <Link to={`/verify-email?email=${encodeURIComponent(existingAccountEmail)}`}>
+              Go to email verification and request a new code
+            </Link>
+          </div>
+        )}
         {success && (
           <div className={`alert ${emailSent ? 'alert-success' : 'alert-error'}`}>
             <div>{success}</div>

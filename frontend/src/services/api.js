@@ -19,6 +19,10 @@ export const API_ENDPOINTS = Object.freeze({
 
 const api = axios.create({
   baseURL: API_BASE_URL,
+  // Render Free can take close to a minute to wake after an idle period.
+  // Keep requests bounded so auth screens can show a retryable error instead
+  // of leaving the user stuck in a permanent loading state.
+  timeout: 65000,
   headers: {
     'Content-Type': 'application/json',
     'Cache-Control': 'no-store, no-cache, must-revalidate',
